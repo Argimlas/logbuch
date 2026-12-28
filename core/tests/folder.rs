@@ -1,0 +1,285 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use logbuch_core::{EntryKind, Error, Folder, LineEnding};
+use tempfile::TempDir;
+
+/// A folder to open, with a file next to it that must stay out of reach.
+struct Setup {
+    _temp: TempDir,
+    root: PathBuf,
+    secret: PathBuf,
+    folder: Folder,
+}
+
+fn setup() -> Setup {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::create_dir(&outside).unwrap();
+    let secret = outside.join("secret.md");
+    fs::write(&secret, "secret").unwrap();
+    fs::write(root.join("note.md"), "# Note\n").unwrap();
+    fs::write(root.join("sub/inner.md"), "inner\n").unwrap();
+    let folder = Folder::open(&root).unwrap();
+    Setup {
+        _temp: temp,
+        root,
+        secret,
+        folder,
+    }
+}
+
+/// Read, append and save, like the editor does.
+fn append(folder: &Folder, path: &str, text: &str) -> Result<String, Error> {
+    let file = folder.read(path)?;
+    folder.write(path, &(file.text + text), file.line_ending, &file.version)
+}
+
+fn assert_out_of_reach(setup: &Setup, path: &str) {
+    assert_eq!(setup.folder.read(path), Err(Error::NoAccess), "read {path}");
+    let version = Folder::open(setup.secret.parent().unwrap())
+        .unwrap()
+        .read("secret.md")
+        .unwrap()
+        .version;
+    assert_eq!(
+        setup
+            .folder
+            .write(path, "changed", LineEnding::Lf, &version),
+        Err(Error::NoAccess),
+        "write {path}"
+    );
+    assert_eq!(fs::read_to_string(&setup.secret).unwrap(), "secret");
+}
+
+#[test]
+fn lists_folders_first_then_by_name() {
+    let setup = setup();
+    fs::write(setup.root.join("Alpha.md"), "").unwrap();
+    fs::create_dir(setup.root.join(".git")).unwrap();
+    let names = |path| -> Vec<_> {
+        setup
+            .folder
+            .list(path)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect()
+    };
+    assert_eq!(names(""), [".git", "sub", "Alpha.md", "note.md"]);
+    assert_eq!(names("sub"), ["inner.md"]);
+    assert_eq!(setup.folder.name(), "project");
+}
+
+#[test]
+fn parent_paths_cannot_leave_the_folder() {
+    let setup = setup();
+    assert_out_of_reach(&setup, "../outside/secret.md");
+    assert_out_of_reach(&setup, "sub/../../outside/secret.md");
+    assert_eq!(setup.folder.list(".."), Err(Error::NoAccess));
+    assert_eq!(setup.folder.list("sub/../../outside"), Err(Error::NoAccess));
+    assert_eq!(
+        setup.folder.read("sub/../note.md").unwrap().text,
+        "# Note\n"
+    );
+}
+
+#[test]
+fn absolute_paths_are_refused() {
+    let setup = setup();
+    assert_out_of_reach(&setup, setup.secret.to_str().unwrap());
+    assert_eq!(setup.folder.list("/"), Err(Error::NoAccess));
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    fn kind(folder: &Folder, name: &str) -> EntryKind {
+        folder
+            .list("")
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.name == name)
+            .unwrap()
+            .kind
+    }
+
+    #[test]
+    fn links_out_of_the_folder_are_refused() {
+        let setup = setup();
+        symlink(&setup.secret, setup.root.join("absolute.md")).unwrap();
+        symlink("../outside/secret.md", setup.root.join("relative.md")).unwrap();
+        symlink("../outside", setup.root.join("linked")).unwrap();
+        symlink("relative.md", setup.root.join("chained.md")).unwrap();
+
+        for path in [
+            "absolute.md",
+            "relative.md",
+            "linked/secret.md",
+            "chained.md",
+        ] {
+            assert_out_of_reach(&setup, path);
+        }
+        assert_eq!(setup.folder.list("linked"), Err(Error::NoAccess));
+        for name in ["absolute.md", "relative.md", "linked", "chained.md"] {
+            assert_eq!(kind(&setup.folder, name), EntryKind::Other, "{name}");
+        }
+    }
+
+    #[test]
+    fn links_inside_the_folder_work_and_stay_links() {
+        let setup = setup();
+        symlink("sub/inner.md", setup.root.join("link.md")).unwrap();
+        symlink("sub", setup.root.join("linked")).unwrap();
+        assert_eq!(kind(&setup.folder, "link.md"), EntryKind::File);
+        assert_eq!(kind(&setup.folder, "linked"), EntryKind::Folder);
+
+        append(&setup.folder, "link.md", "one\n").unwrap();
+        append(&setup.folder, "linked/inner.md", "two\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(setup.root.join("sub/inner.md")).unwrap(),
+            "inner\none\ntwo\n"
+        );
+        assert!(setup.root.join("link.md").is_symlink());
+    }
+
+    #[test]
+    fn broken_links_do_not_break_the_list() {
+        let setup = setup();
+        symlink("missing.md", setup.root.join("broken.md")).unwrap();
+        assert_eq!(kind(&setup.folder, "broken.md"), EntryKind::Other);
+        assert_eq!(kind(&setup.folder, "note.md"), EntryKind::File);
+    }
+
+    #[test]
+    fn saving_keeps_permissions() {
+        let setup = setup();
+        let path = setup.root.join("note.md");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        append(&setup.folder, "note.md", "more\n").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[test]
+    fn read_only_files_are_not_replaced() {
+        let setup = setup();
+        let path = setup.root.join("note.md");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        // root may write anyway
+        if fs::OpenOptions::new().write(true).open(&path).is_ok() {
+            return;
+        }
+        assert_eq!(
+            append(&setup.folder, "note.md", "more\n"),
+            Err(Error::NoAccess)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# Note\n");
+    }
+}
+
+#[test]
+fn saving_leaves_no_other_files_behind() {
+    let setup = setup();
+    append(&setup.folder, "sub/inner.md", "more\n").unwrap();
+    assert_eq!(
+        fs::read_to_string(setup.root.join("sub/inner.md")).unwrap(),
+        "inner\nmore\n"
+    );
+    assert_eq!(setup.folder.list("sub").unwrap().len(), 1);
+}
+
+#[test]
+fn line_endings_survive() {
+    let setup = setup();
+    let cases = [
+        ("lf", "a\nb\n", "a\nb\n", LineEnding::Lf),
+        ("crlf", "a\r\nb\r\n", "a\nb\n", LineEnding::Crlf),
+        ("mixed", "a\r\nb\nc\r\n", "a\r\nb\nc\r\n", LineEnding::Lf),
+        ("lone cr", "a\rb\r\n", "a\rb\r\n", LineEnding::Lf),
+        ("none", "a", "a", LineEnding::Lf),
+        ("empty", "", "", LineEnding::Lf),
+        ("bom", "\u{feff}a\r\n", "\u{feff}a\n", LineEnding::Crlf),
+    ];
+    for (name, on_disk, text, line_ending) in cases {
+        let path = setup.root.join("endings.md");
+        fs::write(&path, on_disk).unwrap();
+        let file = setup.folder.read("endings.md").unwrap();
+        assert_eq!(
+            (file.text.as_str(), file.line_ending),
+            (text, line_ending),
+            "{name}"
+        );
+        setup
+            .folder
+            .write("endings.md", &file.text, file.line_ending, &file.version)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), on_disk, "{name}");
+    }
+}
+
+#[test]
+fn new_lines_in_a_crlf_file_get_crlf() {
+    let setup = setup();
+    let path = setup.root.join("windows.md");
+    fs::write(&path, "a\r\n").unwrap();
+    append(&setup.folder, "windows.md", "b\n").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a\r\nb\r\n");
+}
+
+#[test]
+fn a_file_changed_on_disk_is_not_overwritten() {
+    let setup = setup();
+    let path = setup.root.join("note.md");
+    let file = setup.folder.read("note.md").unwrap();
+    // Same length, so only the content gives it away.
+    fs::write(&path, "# Nota\n").unwrap();
+    let save = |version: &str| {
+        setup
+            .folder
+            .write("note.md", "mine", LineEnding::Lf, version)
+    };
+    assert_eq!(save(&file.version), Err(Error::ChangedOnDisk));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# Nota\n");
+
+    fs::remove_file(&path).unwrap();
+    assert_eq!(save(&file.version), Err(Error::NotFound));
+    assert!(!path.exists());
+}
+
+#[test]
+fn saving_twice_works_with_the_returned_version() {
+    let setup = setup();
+    let file = setup.folder.read("note.md").unwrap();
+    let version = setup
+        .folder
+        .write("note.md", "one", LineEnding::Lf, &file.version)
+        .unwrap();
+    setup
+        .folder
+        .write("note.md", "two", LineEnding::Lf, &version)
+        .unwrap();
+    assert_eq!(setup.folder.read("note.md").unwrap().text, "two");
+}
+
+#[test]
+fn only_utf8_files_can_be_read() {
+    let setup = setup();
+    fs::write(setup.root.join("latin1.md"), b"gr\xfc\xdfe").unwrap();
+    assert_eq!(setup.folder.read("latin1.md"), Err(Error::NotUtf8));
+    assert_eq!(setup.folder.read("sub"), Err(Error::NotAFile));
+    assert_eq!(setup.folder.read("missing.md"), Err(Error::NotFound));
+    assert_eq!(
+        Folder::open(Path::new("/does/not/exist")).err(),
+        Some(Error::NotFound)
+    );
+}
