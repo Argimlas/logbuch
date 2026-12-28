@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Logbuch</title>
-    <!-- Gets the CSP nonce, which views.ts passes on to CodeMirror. -->
+    <!-- Gets the CSP nonce, which nonce.ts passes on to CodeMirror. -->
     <style>
       :root {
         color-scheme: light;
@@ -30,7 +30,16 @@
         <p id="message" role="alert" hidden></p>
         <div id="disk" hidden>
           <span id="disk-text" role="status"></span>
-          <button type="button" id="load-other"></button>
+          <button type="button" id="start-compare"></button>
+        </div>
+        <div id="compare-bar" hidden>
+          <span id="compare-text" role="status"></span>
+          <div class="buttons">
+            <button type="button" id="all-mine" class="mine"></button>
+            <button type="button" id="all-theirs" class="theirs"></button>
+            <button type="button" id="cancel-compare"></button>
+            <button type="button" id="save-compare"></button>
+          </div>
         </div>
       </div>
       <nav id="sidebar" hidden>
@@ -43,6 +52,7 @@
           <div class="pane" id="source"></div>
           <div class="pane" id="preview"></div>
         </div>
+        <div class="pane" id="compare" hidden></div>
       </main>
     </div>
     <script type="module" src="/src/main.ts"></script>

@@ -1,8 +1,9 @@
 import { Text } from "@codemirror/state";
+import { createCompare } from "./compare";
 import type { CoreError, TextFile } from "./core";
 import { createImages } from "./images";
-import { parentFolders, resolveLink, webUrl } from "./paths";
-import { askUnsaved } from "./question";
+import { conflictOriginal, parentFolders, resolveLink, webUrl } from "./paths";
+import { ask } from "./question";
 import { strings } from "./strings";
 import { core, onClose, openUrl } from "./tauri";
 import { createTree } from "./tree";
@@ -17,6 +18,24 @@ interface OpenFile extends Omit<TextFile, "text" | "version"> {
   saved: Text;
   /** What another program wrote while there were unsaved changes. */
   other: TextFile | null;
+  /** Null if the open file neither is nor has a conflict copy. */
+  conflict: Conflict | null;
+}
+
+/** A file and the copies of it that a file sync put aside. */
+interface Conflict {
+  original: string;
+  isOriginalMissing: boolean;
+  /** The oldest first. Only the open one if that is a copy itself. */
+  copies: string[];
+}
+
+/** The two versions the comparison on the screen started with. */
+interface Comparison {
+  mine: Text;
+  theirs: Text;
+  /** The conflict copy that "theirs" is from, or null if it is the open file on disk. */
+  copy: { path: string; version: string } | null;
 }
 
 /** Some programs empty or delete a file before they write it again. */
@@ -26,12 +45,20 @@ const HINT_TIME = 4000;
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = element("app");
 const openFolderButton = element<HTMLButtonElement>("open-folder");
+const header = document.querySelector("header")!;
 const fileName = element("file-name");
 const unsaved = element("unsaved");
 const message = element("message");
 const disk = element("disk");
 const diskText = element("disk-text");
-const loadOtherButton = element("load-other");
+const compareButton = element("start-compare");
+const compareBar = element("compare-bar");
+const compareText = element("compare-text");
+const allMineButton = element<HTMLButtonElement>("all-mine");
+const allTheirsButton = element<HTMLButtonElement>("all-theirs");
+const cancelCompareButton = element("cancel-compare");
+const saveCompareButton = element<HTMLButtonElement>("save-compare");
+const comparePane = element("compare");
 const sidebar = element("sidebar");
 const folderName = element("folder-name");
 const hint = element("hint");
@@ -44,6 +71,7 @@ const panes = element("panes");
 
 let folder: string | null = null;
 let file: OpenFile | null = null;
+let comparison: Comparison | null = null;
 
 const images = createImages(core.readImage);
 const views = createViews({
@@ -59,6 +87,7 @@ const views = createViews({
   loadImage: images.load,
   scrollLocked: () => lockScrollBox.checked,
 });
+const compare = createCompare(comparePane, () => showPlacesLeft());
 const tree = createTree(element("tree"), {
   list: core.listFolder,
   open: (path) => enqueue(() => openFile(path)),
@@ -84,8 +113,13 @@ async function withoutInput<T>(task: () => Promise<T>): Promise<T> {
     return await task();
   } finally {
     app.inert = false;
-    if (file) views.focus();
+    focus();
   }
+}
+
+function focus() {
+  if (comparison) compare.focus();
+  else if (file) views.focus();
 }
 
 const openFolder = () =>
@@ -95,6 +129,7 @@ const openFolder = () =>
     if (name == null) return;
     folder = name;
     file = null;
+    comparison = null;
     watchFailed = false;
     showState();
     await tree.load();
@@ -104,9 +139,10 @@ const openFile = (path: string) =>
   withoutInput(async () => {
     if (!(await settleChanges())) return;
     const { text, ...rest } = await core.readFile(path);
+    comparison = null;
     images.open(path);
     views.load(text);
-    file = { path, ...rest, saved: views.text(), other: null };
+    file = { path, ...rest, saved: views.text(), other: null, conflict: null };
     showState();
     // The file may have changed before it was watched.
     await watch();
@@ -146,8 +182,8 @@ function lookAt(folders: string[]) {
   });
 }
 
-/** Reads the open file, or returns null if it is gone. */
-async function readOpenFile({ path, version, saved }: OpenFile): Promise<TextFile | null> {
+/** Reads a file that was there before, or returns null if it is gone. */
+async function readAgain(path: string, hadText: boolean): Promise<TextFile | null> {
   const read = async () => {
     try {
       return await core.readFile(path);
@@ -158,9 +194,26 @@ async function readOpenFile({ path, version, saved }: OpenFile): Promise<TextFil
     }
   };
   const first = await read().catch(() => null);
-  if (first?.text || version == null || !saved.length) return first ?? read();
+  if (first?.text || !hadText) return first ?? read();
   await new Promise((resolve) => setTimeout(resolve, REWRITE_TIME));
   return read();
+}
+
+async function findConflict(path: string): Promise<Conflict | null> {
+  const folder = parentFolders(path).at(-1)!;
+  let files: string[];
+  try {
+    const entries = await core.listFolder(folder);
+    files = entries.filter(({ kind }) => kind == "file").map(({ name }) => (folder ? `${folder}/${name}` : name));
+  } catch (error) {
+    // Only the notice is missing then. What is wrong with the folder shows elsewhere.
+    console.error(error);
+    return null;
+  }
+  const original = conflictOriginal(path);
+  if (original) return { original, isOriginalMissing: !files.includes(original), copies: [path] };
+  const copies = files.filter((file) => conflictOriginal(file) == path);
+  return copies.length ? { original: path, isOriginalMissing: false, copies } : null;
 }
 
 let checkFailed = false;
@@ -169,7 +222,7 @@ async function checkFile() {
   if (!file) return;
   let onDisk: TextFile | null;
   try {
-    onDisk = await readOpenFile(file);
+    onDisk = await readAgain(file.path, file.version != null && file.saved.length > 0);
   } catch (error) {
     checkFailed = true;
     throw error;
@@ -191,27 +244,111 @@ async function checkFile() {
     } else if (mine.eq(file.saved)) load(file, onDisk);
     else file.other = onDisk;
   }
+  file.conflict = await findConflict(file.path);
+  await checkComparison();
   showDisk();
   showUnsaved();
 }
 
 /** Replaces the text. Undo brings the old one back, as an unsaved change. */
-function load(open: OpenFile, { text, lineEnding, version }: TextFile) {
-  open.version = version;
-  open.lineEnding = lineEnding;
-  open.saved = Text.of(text.split("\n"));
-  open.other = null;
-  views.update(text);
+function load(open: OpenFile, onDisk: TextFile) {
+  accept(open, onDisk);
+  views.update(onDisk.text);
   clearTimeout(hintTimer);
   hintTimer = setTimeout(endHint, HINT_TIME);
 }
 
-async function loadOther() {
-  if (!file?.other) return;
-  load(file, file.other);
-  showDisk();
-  showUnsaved();
-  views.focus();
+/** From now on, saving replaces this version. */
+function accept(open: OpenFile, { text, lineEnding, version }: TextFile) {
+  open.version = version;
+  open.lineEnding = lineEnding;
+  open.saved = Text.of(text.split("\n"));
+  open.other = null;
+}
+
+/** Shows the differences to the other version. Nothing changes until they are saved. */
+async function startComparison() {
+  if (!file || comparison) return;
+  const { other, conflict, path } = file;
+  if (other) openComparison(file, other, null);
+  else if (conflict) {
+    const { original, copies } = conflict;
+    // The result goes into the original.
+    if (path != original) await openFile(original);
+    if (file.path != original || file.other) return;
+    openComparison(file, await core.readFile(copies[0]), copies[0]);
+  }
+  showState();
+  focus();
+}
+
+function openComparison({ saved }: OpenFile, { text, version }: TextFile, copy: string | null) {
+  const names = copy == null ? strings.compare.versions : strings.compare.copyVersions;
+  comparison = {
+    mine: views.text(),
+    theirs: Text.of(text.split("\n")),
+    copy: copy == null ? null : { path: copy, version },
+  };
+  compare.open({ ...comparison, before: copy == null ? saved : null, names });
+  allMineButton.textContent = names.allMine;
+  allTheirsButton.textContent = names.allTheirs;
+  showPlacesLeft();
+}
+
+/** Starts over or ends the comparison if its versions are no longer the current ones. */
+async function checkComparison() {
+  if (!file || !comparison) return;
+  const { mine, theirs, copy } = comparison;
+  // If the open file is gone or has another version too, that comes first and
+  // has a notice of its own.
+  const canCompareCopy = file.version != null && !file.other;
+  const other = !copy ? file.other : canCompareCopy ? await readAgain(copy.path, theirs.length > 0) : null;
+  if (!other) {
+    endComparison();
+    if (canCompareCopy) showMessage(copy ? strings.compare.copyGone : strings.compare.ended);
+    return;
+  }
+  if (mine.eq(views.text()) && theirs.eq(Text.of(other.text.split("\n")))) {
+    if (copy) copy.version = other.version;
+    return;
+  }
+  openComparison(file, other, copy && copy.path);
+  compareText.textContent = `${strings.compare.again} ${compareText.textContent}`;
+}
+
+function endComparison() {
+  if (!comparison) return;
+  comparison = null;
+  compare.close();
+  showState();
+  focus();
+}
+
+/** Puts the result into the editor, as one undo step, and saves it. */
+async function saveComparison() {
+  const started = comparison;
+  if (!started || compare.placesLeft()) return;
+  await checkFile();
+  // Another version turned up, or a decision was taken back meanwhile.
+  if (!file || comparison != started || compare.placesLeft()) return;
+  const result = compare.result().toString();
+  if (file.other) accept(file, file.other);
+  views.update(result);
+  endComparison();
+  if ((await save()) && started.copy) await offerDelete(started.copy);
+}
+
+/** Only deletes the version that was compared. */
+async function offerDelete({ path, version }: { path: string; version: string }) {
+  if ((await ask(strings.question.deleteCopy(path), strings.question.deleteAnswers)) != "delete") return;
+  try {
+    await core.deleteFile(path, version);
+  } catch (error) {
+    const { code } = error as CoreError;
+    if (code == "changed_on_disk") showMessage(strings.compare.notDeleted);
+    else if (code != "not_found") throw error;
+  }
+  lookAt(parentFolders(path));
 }
 
 async function openLink(href: string) {
@@ -246,12 +383,17 @@ async function save(): Promise<boolean> {
 /** Asks about unsaved changes. Returns true if the open file can be left. */
 async function settleChanges(): Promise<boolean> {
   if (!file || !hasChanges()) return true;
-  const answer = await askUnsaved(file.path);
+  const answer = await ask(strings.question.unsaved(file.path), strings.question.unsavedAnswers);
   return answer == "save" ? save() : answer == "discard";
 }
 
 function showState() {
   message.hidden = true;
+  app.classList.toggle("comparing", comparison != null);
+  // Only "Cancel" and "Save" lead out of the comparison, so no decision gets lost.
+  for (const part of [header, sidebar, panes]) part.inert = comparison != null;
+  comparePane.hidden = comparison == null;
+  compareBar.hidden = comparison == null;
   sidebar.hidden = folder == null;
   folderName.textContent = folder;
   fileName.textContent = file?.path ?? "";
@@ -264,12 +406,30 @@ function showState() {
   endHint();
 }
 
-/** Says so when the file on disk is not the one in the editor. */
 function showDisk() {
-  const isMissing = file != null && file.version == null;
-  disk.hidden = !isMissing && !file?.other;
-  diskText.textContent = isMissing ? strings.disk.missing : file?.other ? strings.disk.changed : "";
-  loadOtherButton.hidden = !file?.other;
+  const notice = diskNotice();
+  disk.hidden = comparison != null || !notice;
+  diskText.textContent = notice?.text ?? "";
+  compareButton.hidden = !notice?.canCompare;
+}
+
+/** What there is to say about the open file on disk, the most important first. */
+function diskNotice(): { text: string; canCompare: boolean } | null {
+  if (!file) return null;
+  if (file.other) return { text: strings.disk.changed, canCompare: true };
+  if (file.version == null) return { text: strings.disk.missing, canCompare: false };
+  if (!file.conflict) return null;
+  const { original, isOriginalMissing, copies } = file.conflict;
+  if (file.path == original) return { text: strings.disk.copies(copies.length), canCompare: true };
+  if (isOriginalMissing) return { text: strings.disk.copyOfMissing(original), canCompare: false };
+  return { text: strings.disk.copyOf(original), canCompare: true };
+}
+
+function showPlacesLeft() {
+  const places = compare.placesLeft();
+  compareText.textContent = strings.compare.left(file?.path ?? "", places);
+  saveCompareButton.disabled = places > 0;
+  for (const button of [allMineButton, allTheirsButton]) button.disabled = places == 0;
 }
 
 function setMode(mode: Mode) {
@@ -296,14 +456,24 @@ function showError(error: unknown) {
   console.error(error);
   const { code, detail } = error as Partial<CoreError>;
   const text = strings.errors[code ?? "other"];
-  message.textContent = detail ? `${text} (${detail})` : text;
+  showMessage(detail ? `${text} (${detail})` : text);
+}
+
+function showMessage(text: string) {
+  message.textContent = text;
   message.hidden = false;
 }
 
 openFolderButton.textContent = strings.openFolder;
 openFolderButton.addEventListener("click", () => enqueue(openFolder));
-loadOtherButton.textContent = strings.disk.loadOther;
-loadOtherButton.addEventListener("click", () => enqueue(loadOther));
+compareButton.textContent = strings.disk.compare;
+compareButton.addEventListener("click", () => enqueue(startComparison));
+allMineButton.addEventListener("click", () => compare.decideAll("mine"));
+allTheirsButton.addEventListener("click", () => compare.decideAll("theirs"));
+cancelCompareButton.textContent = strings.compare.cancel;
+cancelCompareButton.addEventListener("click", () => enqueue(async () => endComparison()));
+saveCompareButton.textContent = strings.compare.save;
+saveCompareButton.addEventListener("click", () => enqueue(saveComparison));
 sidebar.ariaLabel = strings.files;
 modes.ariaLabel = strings.views;
 lockScroll.querySelector("span")!.textContent = strings.lockScroll;
@@ -315,21 +485,22 @@ for (const button of modeButtons) {
 }
 
 window.addEventListener("keydown", (event) => {
+  if (event.key == "Escape" && !document.querySelector("dialog")) enqueue(async () => endComparison());
   if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
   const key = event.key.toLowerCase();
   if (key == "s") {
     event.preventDefault();
-    enqueue(save);
+    enqueue<unknown>(comparison ? saveComparison : save);
   } else if (key == "e") {
     event.preventDefault();
-    if (file && !app.inert) setMode(views.otherMode());
+    if (file && !comparison && !app.inert) setMode(views.otherMode());
   }
 });
 
 // The webview's own menu offers "Reload", which would throw away changes. The
 // editor keeps it for copy and paste.
 window.addEventListener("contextmenu", (event) => {
-  if (!panes.contains(event.target as Node)) event.preventDefault();
+  if (!panes.contains(event.target as Node) && !comparePane.contains(event.target as Node)) event.preventDefault();
 });
 
 core.onFoldersChanged(lookAt).catch(showError);

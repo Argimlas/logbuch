@@ -20,6 +20,7 @@ export const core: Core = {
   readFile: (path) => call("read_file", { path }),
   readImage: (path) => call("read_image", { path }),
   writeFile: (path, file) => call("write_file", { path, ...file }),
+  deleteFile: (path, version) => call("delete_file", { path, version }),
   watchFolders: (folders) => call("watch_folders", { folders }),
   onFoldersChanged: (changed) => listen<string[]>("folders-changed", ({ payload }) => changed(payload)),
 };

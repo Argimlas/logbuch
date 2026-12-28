@@ -7,6 +7,7 @@ import { differences } from "./differences";
 import { imageLoader, type LoadImage } from "./images";
 import { linkOpener, sourceLinkClick } from "./links";
 import { livePreview } from "./livePreview";
+import { cspNonce } from "./nonce";
 import { references } from "./references";
 import { lockScroll } from "./scrollLock";
 import { strings } from "./strings";
@@ -27,8 +28,6 @@ interface Options {
   scrollLocked: () => boolean;
 }
 
-const nonce = document.querySelector("style")?.nonce;
-
 /** Source and preview: two editors on one document. */
 export function createViews({ source, preview, onChange, openLink, loadImage, scrollLocked }: Options) {
   const shared: Extension = [
@@ -37,7 +36,7 @@ export function createViews({ source, preview, onChange, openLink, loadImage, sc
     EditorView.lineWrapping,
     tableAlign,
     linkOpener.of(openLink),
-    nonce ? EditorView.cspNonce.of(nonce) : [],
+    cspNonce(),
   ];
 
   // No drawSelection(): its cursor and selection layer sits above the whole

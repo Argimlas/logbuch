@@ -15,6 +15,8 @@ export interface Core {
    * outdated. Without a version, creates the file and fails if there is one.
    */
   writeFile(path: string, file: Omit<TextFile, "version"> & { version: string | null }): Promise<string>;
+  /** Deletes a file for good. Fails with `changed_on_disk` if `version` is outdated. */
+  deleteFile(path: string, version: string): Promise<void>;
   /**
    * Watches these folders and no others, each without its subfolders. To be
    * called again after a change, because a folder that was replaced is a new one.
