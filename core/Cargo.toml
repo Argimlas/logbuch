@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 cap-std = "4.0.3"
 cap-tempfile = "4.0.3"
+notify = "9.0.1"
 serde = { version = "1.0.228", features = ["derive"] }
 similar = { version = "3.3.0", default-features = false, features = ["std"] }
 

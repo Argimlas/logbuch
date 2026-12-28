@@ -16,6 +16,8 @@ pub enum Error {
     UnsupportedImage,
     TooLarge,
     ChangedOnDisk,
+    /// Changes by other programs go unnoticed.
+    NotWatched(String),
     Other(String),
 }
 
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
             Error::UnsupportedImage => f.write_str("unsupported image format"),
             Error::TooLarge => f.write_str("too large"),
             Error::ChangedOnDisk => f.write_str("changed on disk"),
+            Error::NotWatched(detail) => write!(f, "not watched: {detail}"),
             Error::Other(detail) => f.write_str(detail),
         }
     }

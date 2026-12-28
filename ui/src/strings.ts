@@ -22,6 +22,10 @@ export const strings = {
   emptyFolder: "Empty",
   notOpenable: "Only Markdown files can be opened",
   unsaved: "Unsaved",
+  reloaded: "Reloaded",
+  conflictTag: "Conflict",
+  conflictCopy: (name: string) =>
+    `${name}\nThe file was changed in two places at once. This is the version that lost.`,
   files: "Files",
   views: "View",
   source: "Source",
@@ -40,6 +44,12 @@ export const strings = {
     discard: "Discard",
     cancel: "Cancel",
   },
+  disk: {
+    changed:
+      "Another program changed this file too, so your text is not saved. If you load the other version, Ctrl+Z brings yours back.",
+    loadOther: "Load other version",
+    missing: "This file was deleted or renamed. Your text is still here, Ctrl+S creates the file again.",
+  },
   errors: {
     not_found: "The file or folder was not found.",
     no_access: "No access to this file or folder.",
@@ -47,8 +57,8 @@ export const strings = {
     not_utf8: "This file is not UTF-8 text, so it can't be opened.",
     unsupported_image: "This image format is not supported.",
     too_large: "This file is too large.",
-    changed_on_disk:
-      "Not saved: another program changed this file. To load its version, copy your text and click the file in the list again.",
+    changed_on_disk: "Not saved: another program just changed this file.",
+    not_watched: "Changes by other programs are only noticed when you come back to this window.",
     other: "Something went wrong.",
   } satisfies Record<CoreError["code"], string>,
 };

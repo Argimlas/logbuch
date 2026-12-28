@@ -6,6 +6,7 @@ fn main() {
         "read_file",
         "read_image",
         "write_file",
+        "watch_folders",
         "open_url",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))

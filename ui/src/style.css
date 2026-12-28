@@ -6,6 +6,7 @@
   --accent: #1f4e79;
   --accent-soft: #dbe7f2;
   --error: #fdecea;
+  --notice: #fff4d6;
 }
 
 * {
@@ -46,7 +47,7 @@ button:hover:enabled {
   height: 100dvh;
   display: grid;
   grid-template: auto auto minmax(0, 1fr) / 16rem minmax(0, 1fr);
-  grid-template-areas: "header header" "message message" "sidebar main";
+  grid-template-areas: "header header" "messages messages" "sidebar main";
 }
 
 #app:has(#sidebar[hidden]) {
@@ -116,12 +117,33 @@ header {
   color: #fff;
 }
 
-#message {
-  grid-area: message;
+#messages {
+  grid-area: messages;
+}
+
+#message,
+#disk {
   margin: 0;
   padding: 0.5rem 0.75rem;
-  background: var(--error);
   border-bottom: 1px solid var(--line);
+}
+
+#message {
+  background: var(--error);
+}
+
+#disk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  background: var(--notice);
+}
+
+/* Beside the button if there is room, else above it. */
+#disk-text {
+  flex: 1 1 18rem;
+  max-width: max-content;
 }
 
 #sidebar {
@@ -168,6 +190,26 @@ header {
 #tree button,
 #tree .note {
   padding-left: 1.375rem;
+}
+
+#tree button:has(.tag) {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+#tree button > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tag {
+  flex: none;
+  padding: 0 0.375rem;
+  border-radius: 4px;
+  background: var(--notice);
+  color: var(--text);
+  font-size: 0.8125em;
 }
 
 #tree summary {
@@ -256,7 +298,7 @@ dialog p {
   #app,
   #app:has(#sidebar[hidden]) {
     grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr);
-    grid-template-areas: "header" "message" "sidebar" "main";
+    grid-template-areas: "header" "messages" "sidebar" "main";
   }
 
   #sidebar {

@@ -2,25 +2,38 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use logbuch_core::{Entry, Error, Folder, LineEnding, Result, TextFile};
-use tauri::{AppHandle, State, Url, WebviewWindow, ipc::Response};
+use logbuch_core::{Entry, Error, Folder, LineEnding, Result, TextFile, Watcher};
+use tauri::{AppHandle, Emitter, State, Url, WebviewWindow, ipc::Response};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+/// Sent to the UI with the paths of the folders in which something changed.
+const FOLDERS_CHANGED: &str = "folders-changed";
+
+struct Open {
+    folder: Folder,
+    /// The error if this system can't watch folders. Everything else still works.
+    watcher: Result<Watcher>,
+}
+
 #[derive(Default)]
-struct OpenFolder(Mutex<Option<Folder>>);
+struct OpenFolder(Mutex<Option<Open>>);
 
 impl OpenFolder {
-    fn lock(&self) -> MutexGuard<'_, Option<Folder>> {
+    fn lock(&self) -> MutexGuard<'_, Option<Open>> {
         self.0.lock().expect("a file operation panicked")
     }
 
     fn with<T>(&self, action: impl FnOnce(&Folder) -> Result<T>) -> Result<T> {
         match self.lock().as_ref() {
-            Some(folder) => action(folder),
-            None => Err(Error::Other("no folder is open".into())),
+            Some(open) => action(&open.folder),
+            None => Err(no_folder()),
         }
     }
+}
+
+fn no_folder() -> Error {
+    Error::Other("no folder is open".into())
 }
 
 /// Returns the name of the folder, or nothing if the dialog was cancelled. The
@@ -41,7 +54,11 @@ fn open_folder(window: WebviewWindow, open: State<OpenFolder>) -> Result<Option<
         .map_err(|error| Error::Other(error.to_string()))?;
     let folder = Folder::open(&path)?;
     let name = folder.name().to_owned();
-    *open.lock() = Some(folder);
+    let watcher = Watcher::new(move |folders| {
+        // Fails only while the window closes.
+        let _ = window.emit(FOLDERS_CHANGED, folders);
+    });
+    *open.lock() = Some(Open { folder, watcher });
     Ok(Some(name))
 }
 
@@ -68,9 +85,20 @@ fn write_file(
     path: &str,
     text: &str,
     line_ending: LineEnding,
-    version: &str,
+    version: Option<&str>,
 ) -> Result<String> {
     open.with(|folder| folder.write(path, text, line_ending, version))
+}
+
+#[tauri::command(async)]
+fn watch_folders(open: State<OpenFolder>, folders: Vec<String>) -> Result<()> {
+    match open.lock().as_mut() {
+        Some(Open { folder, watcher }) => watcher
+            .as_mut()
+            .map_err(|error| error.clone())?
+            .set(folder, &folders),
+        None => Err(no_folder()),
+    }
 }
 
 /// Opens a link in the browser or mail program. A command of our own instead of
@@ -104,6 +132,7 @@ fn main() {
             read_file,
             read_image,
             write_file,
+            watch_folders,
             open_url
         ])
         .run(tauri::generate_context!())

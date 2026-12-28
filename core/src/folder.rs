@@ -1,6 +1,6 @@
 use std::{
-    io::{Read, Write},
-    path::{Component, Path},
+    io::{ErrorKind, Read, Write},
+    path::{Component, Path, PathBuf},
 };
 
 use cap_std::{
@@ -23,6 +23,8 @@ const MAX_IMAGE_BYTES: u64 = 20_000_000;
 /// outside, be it absolute, through `..` or through a link.
 pub struct Folder {
     dir: Dir,
+    /// Only for watching, which needs real paths. Files are reached through `dir`.
+    root: PathBuf,
     name: String,
 }
 
@@ -48,6 +50,7 @@ impl Folder {
         let name = path.file_name().unwrap_or(path.as_os_str());
         Ok(Self {
             dir,
+            root: path.canonicalize()?,
             name: name.to_string_lossy().into_owned(),
         })
     }
@@ -78,6 +81,15 @@ impl Folder {
         decode(self.read_bytes(path, OpenOptions::new().read(true))?)
     }
 
+    /// Where a folder is on disk. Fails if it is outside or not a folder.
+    pub(crate) fn locate(&self, path: &str) -> Result<PathBuf> {
+        let path = if path.is_empty() { "." } else { path };
+        if !self.dir.metadata(path)?.is_dir() {
+            return Err(Error::NotFound);
+        }
+        Ok(self.root.join(self.dir.canonicalize(path)?))
+    }
+
     /// Reads an image as it is on disk. Which kind it is only shows in the
     /// extension, the content is not checked.
     pub fn read_image(&self, path: &str) -> Result<Vec<u8>> {
@@ -96,16 +108,19 @@ impl Folder {
         self.read_bytes(path, OpenOptions::new().read(true))
     }
 
-    /// Replaces the content of an existing file and returns its new version.
-    /// Fails with [`Error::ChangedOnDisk`] unless the file still has the
-    /// version it had when it was read.
+    /// Replaces the content of a file and returns its new version. Fails with
+    /// [`Error::ChangedOnDisk`] unless the file still has the version it had
+    /// when it was read, or still doesn't exist if `expected_version` is `None`.
     pub fn write(
         &self,
         path: &str,
         text: &str,
         line_ending: LineEnding,
-        expected_version: &str,
+        expected_version: Option<&str>,
     ) -> Result<String> {
+        let Some(expected_version) = expected_version else {
+            return self.create(path, &encode(text, line_ending, b""));
+        };
         // Asking for write access keeps read-only files safe: replacing a file
         // only needs access to its folder.
         let on_disk = self.read_bytes(path, OpenOptions::new().read(true).write(true))?;
@@ -133,6 +148,30 @@ impl Folder {
         file.as_file().sync_all()?;
         file.replace(name)?;
         Ok(version(&bytes))
+    }
+
+    /// Creates a file, and its folder if that is gone too.
+    fn create(&self, path: &str, bytes: &[u8]) -> Result<String> {
+        if let Some(parent) = Path::new(path).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            self.dir.create_dir_all(parent)?;
+        }
+        // Not written next to it and renamed: that would replace a file that
+        // turned up in the meantime.
+        let mut file = self
+            .dir
+            .open_with(path, OpenOptions::new().write(true).create_new(true))
+            .map_err(|error| match error.kind() {
+                ErrorKind::AlreadyExists => Error::ChangedOnDisk,
+                _ => error.into(),
+            })?;
+        if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+            // Half a file would look like one of another program.
+            let _ = self.dir.remove_file(path);
+            return Err(error.into());
+        }
+        Ok(version(bytes))
     }
 
     fn read_bytes(&self, path: &str, options: &OpenOptions) -> Result<Vec<u8>> {

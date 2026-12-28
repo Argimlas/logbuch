@@ -26,7 +26,13 @@
           </div>
         </div>
       </header>
-      <p id="message" role="alert" hidden></p>
+      <div id="messages">
+        <p id="message" role="alert" hidden></p>
+        <div id="disk" hidden>
+          <span id="disk-text" role="status"></span>
+          <button type="button" id="load-other"></button>
+        </div>
+      </div>
       <nav id="sidebar" hidden>
         <h1 id="folder-name"></h1>
         <div id="tree"></div>
