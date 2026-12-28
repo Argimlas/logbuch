@@ -5,6 +5,7 @@ fn main() {
         "list_folder",
         "read_file",
         "read_image",
+        "image_version",
         "write_file",
         "delete_file",
         "watch_folders",

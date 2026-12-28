@@ -19,6 +19,7 @@ export const core: Core = {
   listFolder: (path) => call("list_folder", { path }),
   readFile: (path) => call("read_file", { path }),
   readImage: (path) => call("read_image", { path }),
+  imageVersion: (path) => call("image_version", { path }),
   writeFile: (path, file) => call("write_file", { path, ...file }),
   deleteFile: (path, version) => call("delete_file", { path, version }),
   watchFolders: (folders) => call("watch_folders", { folders }),
