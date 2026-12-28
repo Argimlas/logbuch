@@ -15,8 +15,9 @@ import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type Vi
 import type { SyntaxNode } from "@lezer/common";
 import { base } from "./base";
 import { imageDOM, imageLoader } from "./images";
-import { hrefOf, linkOpener, linkTarget } from "./links";
+import { hrefOf, isLink, linkOpener, linkTarget } from "./links";
 import { livePreview } from "./livePreview";
+import { definitions } from "./references";
 import { strings } from "./strings";
 import { syncAnnotation } from "./sync";
 import { type Align, alignOf, minimalChange, parseCells } from "./tableAlign";
@@ -87,16 +88,21 @@ function renderNode(state: EditorState, node: SyntaxNode, from: number, to: numb
     case "Image": {
       const marks = node.getChildren("LinkMark");
       if (marks.length < 2) return [state.sliceDoc(from, to)];
-      if (node.name == "Image") {
-        return [{ image: hrefOf(state, node) ?? "", alt: state.sliceDoc(marks[0].to, marks[1].from) }];
+      const href = hrefOf(state, node);
+      if (node.name == "Image" && href != null) {
+        return [{ image: href, alt: state.sliceDoc(marks[0].to, marks[1].from) }];
       }
       const children = renderRange(state, node, marks[0].to, marks[1].from);
+      // Not a link, so the brackets are part of the text.
+      if (href == null) return [state.sliceDoc(from, marks[0].to), ...children, state.sliceDoc(marks[1].from, to)];
       return [{ cls: "cm-lp-link", href: linkTarget(state, node) ?? undefined, children }];
     }
     case "Autolink":
     case "URL": {
       const url = node.name == "URL" ? node : node.getChild("URL");
       const text = url ? state.sliceDoc(url.from, url.to) : state.sliceDoc(from, to);
+      // The text of a link can be an address too.
+      if (!isLink(state, node)) return [text];
       return [{ cls: "cm-lp-link", href: linkTarget(state, node) ?? undefined, children: [text] }];
     }
     default: {
@@ -113,7 +119,7 @@ function rowNodes(table: SyntaxNode) {
   return header ? [header, ...table.getChildren("TableRow")] : [];
 }
 
-function tableData(state: EditorState, table: SyntaxNode): TableData | null {
+export function tableData(state: EditorState, table: SyntaxNode): TableData | null {
   const [header, ...rows] = rowNodes(table);
   const delimiter = table.getChild("TableDelimiter");
   if (!header || !delimiter) return null;
@@ -290,7 +296,8 @@ const tableField = StateField.define<Tables>({
   create: buildTables,
   update(tables, tr) {
     const treeChanged = syntaxTree(tr.state) != syntaxTree(tr.startState);
-    return tr.docChanged || treeChanged ? buildTables(tr.state) : tables;
+    const definitionsChanged = tr.state.facet(definitions) != tr.startState.facet(definitions);
+    return tr.docChanged || treeChanged || definitionsChanged ? buildTables(tr.state) : tables;
   },
   provide: (field) => [
     EditorView.decorations.from(field, (tables) => tables.decorations),
@@ -494,6 +501,7 @@ class CellManager {
           EditorView.cspNonce.of(this.view.state.facet(EditorView.cspNonce)),
           linkOpener.of(this.view.state.facet(linkOpener)),
           imageLoader.of(this.view.state.facet(imageLoader)),
+          definitions.of(this.view.state.facet(definitions)),
           // An image that has loaded in the cell makes the table taller.
           EditorView.updateListener.of((update) => {
             if (update.geometryChanged) this.view.requestMeasure();

@@ -5,6 +5,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { tags } from "@lezer/highlight";
 import { imageDOM } from "./images";
 import { hrefOf, isLink, linkOpener, linkTarget } from "./links";
+import { definitions } from "./references";
 import { strings } from "./strings";
 
 const MONO = 'ui-monospace, "DejaVu Sans Mono", monospace';
@@ -81,6 +82,7 @@ const hide = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const quoteLine = Decoration.line({ class: "cm-lp-quote" });
 const codeLine = Decoration.line({ class: "cm-lp-codeblock" });
+const plainText = Decoration.mark({ class: "cm-lp-plain" });
 
 function linkMark(state: EditorState, node: SyntaxNode) {
   const target = linkTarget(state, node);
@@ -179,9 +181,17 @@ function build(view: EditorView) {
             return;
           }
           case "Image":
+            if (hrefOf(state, node) == null) {
+              decos.push(plainText.range(node.from, node.to));
+              return;
+            }
             if (!touches(node.from, node.to)) replace(node.from, node.to, Decoration.replace({ widget: imageWidget(state, node) }));
             return false;
           case "Link": {
+            if (!isLink(state, node)) {
+              decos.push(plainText.range(node.from, node.to));
+              return;
+            }
             const marks = node.getChildren("LinkMark");
             if (marks.length < 2 || touches(node.from, node.to)) return;
             replace(marks[0].from, marks[0].to);
@@ -191,7 +201,7 @@ function build(view: EditorView) {
           }
           case "Autolink":
           case "URL": {
-            if (!isLink(node)) return;
+            if (!isLink(state, node)) return;
             if (touches(node.from, node.to)) return false;
             for (const mark of node.getChildren("LinkMark")) replace(mark.from, mark.to);
             const url = node.name == "URL" ? node : node.getChild("URL");
@@ -230,7 +240,15 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 
     update(update: ViewUpdate) {
       const treeChanged = syntaxTree(update.state) != syntaxTree(update.startState);
-      if (update.docChanged || update.viewportChanged || update.selectionSet || update.focusChanged || treeChanged) {
+      const definitionsChanged = update.state.facet(definitions) != update.startState.facet(definitions);
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        update.selectionSet ||
+        update.focusChanged ||
+        treeChanged ||
+        definitionsChanged
+      ) {
         ({ decorations: this.decorations, atomic: this.atomic } = build(update.view));
       }
     }
@@ -270,17 +288,19 @@ const previewHighlight = HighlightStyle.define([
   { tag: tags.strikethrough, textDecoration: "line-through" },
   { tag: tags.monospace, fontFamily: MONO, fontSize: "0.9em", background: "#0000000d" },
   { tag: [tags.link, tags.url], color: "#2563a8" },
-  { tag: tags.quote, color: "#555" },
   { tag: [tags.processingInstruction, tags.labelName, tags.contentSeparator], color: "#999" },
 ]);
 
 const previewTheme = EditorView.theme({
   ".cm-content": { fontFamily: "system-ui, sans-serif", lineHeight: "1.6" },
   ".cm-lp-link": { textDecoration: "underline" },
+  // The highlighting colors every `[text]` like a link.
+  ".cm-lp-plain span": { color: "inherit" },
+  ".cm-lp-plain .cm-lp-link, .cm-lp-plain .cm-lp-link span": { color: "#2563a8" },
   ".cm-lp-link[data-href]": { cursor: "pointer" },
   ".cm-lp-task": { margin: "0 0.4em 0 0", verticalAlign: "middle", cursor: "pointer" },
   ".cm-lp-bullet": { display: "inline-block", width: "1ch", color: "#555" },
-  ".cm-lp-quote": { borderLeft: "3px solid #ccc", paddingLeft: "0.75em" },
+  ".cm-lp-quote": { borderLeft: "3px solid #ccc", paddingLeft: "0.75em", color: "#555" },
   ".cm-lp-codeblock": { fontFamily: MONO, fontSize: "0.9em", background: "#0000000d" },
   ".cm-lp-image": { maxWidth: "100%", maxHeight: "80vh", verticalAlign: "middle" },
   ".cm-lp-image-missing": { color: "#666", fontStyle: "italic", border: "1px dashed #aaa", padding: "0 0.3em" },
