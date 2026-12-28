@@ -10,6 +10,7 @@ repository.workspace = true
 cap-std = "4.0.3"
 cap-tempfile = "4.0.3"
 serde = { version = "1.0.228", features = ["derive"] }
+similar = { version = "3.3.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

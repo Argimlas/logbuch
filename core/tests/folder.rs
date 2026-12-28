@@ -269,8 +269,16 @@ fn line_endings_survive() {
     let cases = [
         ("lf", "a\nb\n", "a\nb\n", LineEnding::Lf),
         ("crlf", "a\r\nb\r\n", "a\nb\n", LineEnding::Crlf),
-        ("mixed", "a\r\nb\nc\r\n", "a\r\nb\nc\r\n", LineEnding::Lf),
-        ("lone cr", "a\rb\r\n", "a\rb\r\n", LineEnding::Lf),
+        ("mixed", "a\r\nb\nc\r\n", "a\nb\nc\n", LineEnding::Mixed),
+        ("mixed, open end", "a\nb\r\nc", "a\nb\nc", LineEnding::Mixed),
+        ("lone cr", "a\rb\r\n", "a\rb\n", LineEnding::Crlf),
+        ("lone cr, lf", "a\rb\n", "a\rb\n", LineEnding::Lf),
+        (
+            "lone cr, mixed",
+            "a\r\r\nb\nc\r",
+            "a\r\nb\nc\r",
+            LineEnding::Mixed,
+        ),
         ("none", "a", "a", LineEnding::Lf),
         ("empty", "", "", LineEnding::Lf),
         ("bom", "\u{feff}a\r\n", "\u{feff}a\n", LineEnding::Crlf),
@@ -299,6 +307,66 @@ fn new_lines_in_a_crlf_file_get_crlf() {
     fs::write(&path, "a\r\n").unwrap();
     append(&setup.folder, "windows.md", "b\n").unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "a\r\nb\r\n");
+}
+
+#[test]
+fn edits_keep_the_other_line_endings() {
+    let setup = setup();
+    let path = setup.root.join("mixed.md");
+    let on_disk = "one\r\ntwo\n\r\n\nthree\r\nfour\n";
+    let cases = [
+        (
+            "typing",
+            "one\ntwoX\n\n\nthreeX\nfour\n",
+            "one\r\ntwoX\n\r\n\nthreeX\r\nfour\n",
+        ),
+        (
+            "enter",
+            "one\nX\ntwo\n\n\nthree\nfour\n",
+            "one\r\nX\r\ntwo\n\r\n\nthree\r\nfour\n",
+        ),
+        (
+            "enter in a line",
+            "one\ntwo\n\n\nth\nree\nfour\n",
+            "one\r\ntwo\n\r\n\nth\r\nree\r\nfour\n",
+        ),
+        (
+            "new first line",
+            "X\none\ntwo\n\n\nthree\nfour\n",
+            "X\r\none\r\ntwo\n\r\n\nthree\r\nfour\n",
+        ),
+        (
+            "joined lines",
+            "onetwo\n\n\nthree\nfour\n",
+            "onetwo\r\n\r\n\nthree\r\nfour\n",
+        ),
+        ("deleted lines", "one\nfour\n", "one\r\nfour\n"),
+        (
+            "no last line ending",
+            "one\ntwo\n\n\nthree\nfour",
+            "one\r\ntwo\n\r\n\nthree\r\nfour",
+        ),
+        ("everything deleted", "", ""),
+        ("everything replaced", "X", "X"),
+    ];
+    for (name, text, expected) in cases {
+        fs::write(&path, on_disk).unwrap();
+        let file = setup.folder.read("mixed.md").unwrap();
+        setup
+            .folder
+            .write("mixed.md", text, file.line_ending, &file.version)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected, "{name}");
+    }
+}
+
+#[test]
+fn text_after_an_open_last_line_gets_the_ending_above() {
+    let setup = setup();
+    let path = setup.root.join("mixed.md");
+    fs::write(&path, "a\nb\r\nc").unwrap();
+    append(&setup.folder, "mixed.md", "\nd\n").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a\nb\r\nc\r\nd\r\n");
 }
 
 #[test]
