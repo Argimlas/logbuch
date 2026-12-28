@@ -21,9 +21,9 @@ export interface Entry {
 }
 
 export interface TextFile {
-  /** Lines end with "\n". In files with mixed line endings some keep their "\r". */
+  /** Lines end with "\n", whatever they end with on disk. */
   text: string;
-  lineEnding: "lf" | "crlf";
+  lineEnding: "lf" | "crlf" | "mixed";
   version: string;
 }
 

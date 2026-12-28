@@ -146,9 +146,7 @@ function cellRange(state: EditorState, tableFrom: number, row: number, col: numb
   if (!rowNode) return null;
   const cells = parseCells(state.doc, rowNode, -1);
   if (cells[col]) return { from: cells[col][0], to: cells[col][1], rowNode, missing: 0 };
-  // Some lines end with "\r" in files with mixed line endings.
-  const end = rowNode.to - (state.sliceDoc(rowNode.to - 1, rowNode.to) == "\r" ? 1 : 0);
-  return { from: end, to: end, rowNode, missing: col + 1 - cells.length };
+  return { from: rowNode.to, to: rowNode.to, rowNode, missing: col + 1 - cells.length };
 }
 
 // ---------------------------------------------------------------------------

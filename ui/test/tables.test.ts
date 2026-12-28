@@ -41,15 +41,6 @@ test("one undo takes back typing and alignment", () => {
   expect(state.doc.toString()).toBe(doc);
 });
 
-test("a table with a \\r in it keeps its line endings", () => {
-  for (const [before, after] of [
-    ["| a^ | b\r\n|---|---\r\n| 1 | 2\r\n", "| abcd | b\r\n|---|---\r\n| 1 | 2\r\n"],
-    ["| a^ | b |\n|---|---|\n| 1 | 2 |\r\n", "| abcd | b |\n|---|---|\n| 1 | 2 |\r\n"],
-  ]) {
-    expect(type(before, "bcd").doc.toString()).toBe(after);
-  }
-});
-
 test("forwarded changes keep both views equal", () => {
   let source = create("| a | b |\n|---|---|\n| 1 | 2 |\n");
   let other = create(source.doc.toString(), preview);

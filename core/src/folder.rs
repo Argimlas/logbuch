@@ -125,7 +125,7 @@ impl Folder {
 
         // Written next to the file and then renamed, so a crash can't leave
         // half a file behind.
-        let bytes = encode(text, line_ending);
+        let bytes = encode(text, line_ending, &on_disk);
         let mut file = TempFile::new(&parent)?;
         file.as_file()
             .set_permissions(parent.metadata(name)?.permissions())?;
