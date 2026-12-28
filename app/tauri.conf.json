@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Logbuch",
+  "identifier": "de.argimlas.logbuch",
+  "build": {
+    "beforeDevCommand": "bun run --cwd ui dev",
+    "beforeBuildCommand": "bun run --cwd ui build",
+    "devUrl": "http://localhost:40175",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Logbuch",
+        "width": 1100,
+        "height": 750,
+        "minWidth": 360,
+        "minHeight": 300
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self'",
+        "style-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "capabilities": ["main"]
+    }
+  }
+}

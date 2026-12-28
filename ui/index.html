@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Logbuch</title>
+    <!-- Gets the CSP nonce, which editor.ts passes on to CodeMirror. -->
+    <style>
+      :root {
+        color-scheme: light;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <button type="button" id="open-folder"></button>
+        <span id="file-name"></span>
+        <span id="unsaved" role="status"></span>
+      </header>
+      <p id="message" role="alert" hidden></p>
+      <nav id="sidebar" hidden>
+        <h1 id="folder-name"></h1>
+        <div id="tree"></div>
+      </nav>
+      <main>
+        <p id="hint"></p>
+        <div id="editor" hidden></div>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
