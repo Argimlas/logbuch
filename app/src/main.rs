@@ -80,6 +80,11 @@ fn read_image(open: State<OpenFolder>, path: &str) -> Result<Response> {
 }
 
 #[tauri::command(async)]
+fn image_version(open: State<OpenFolder>, path: &str) -> Result<String> {
+    open.with(|folder| folder.image_version(path))
+}
+
+#[tauri::command(async)]
 fn write_file(
     open: State<OpenFolder>,
     path: &str,
@@ -136,6 +141,7 @@ fn main() {
             list_folder,
             read_file,
             read_image,
+            image_version,
             write_file,
             delete_file,
             watch_folders,

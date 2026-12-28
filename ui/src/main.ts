@@ -1,9 +1,10 @@
 import { Text } from "@codemirror/state";
 import { createCompare } from "./compare";
 import type { CoreError, TextFile } from "./core";
-import { createImages } from "./images";
+import { canShow, createImages } from "./images";
 import { conflictOriginal, parentFolders, resolveLink, webUrl } from "./paths";
 import { ask } from "./question";
+import { waitForRewrite } from "./rewrite";
 import { strings } from "./strings";
 import { core, onClose, openUrl } from "./tauri";
 import { createTree } from "./tree";
@@ -38,8 +39,6 @@ interface Comparison {
   copy: { path: string; version: string } | null;
 }
 
-/** Some programs empty or delete a file before they write it again. */
-const REWRITE_TIME = 500;
 const HINT_TIME = 4000;
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -73,7 +72,13 @@ let folder: string | null = null;
 let file: OpenFile | null = null;
 let comparison: Comparison | null = null;
 
-const images = createImages(core.readImage);
+const images = createImages({
+  imageVersion: core.imageVersion,
+  readImage: core.readImage,
+  canShow,
+  // They may have changed before they were watched.
+  onNewFolders: (folders) => watch().then(() => images.check(folders)).catch(showError),
+});
 const views = createViews({
   source: element("source"),
   preview: element("preview"),
@@ -151,12 +156,12 @@ const openFile = (path: string) =>
 
 let watchFailed = false;
 let watching: Promise<void> = Promise.resolve();
-/** Watches what is on the screen: the unfolded folders and those the open file is in. */
+/** Watches what is on the screen: the unfolded folders and those the open file and its images are in. */
 function watch(): Promise<void> {
   // One after the other, else an older list could win.
   watching = watching.then(async () => {
     try {
-      await core.watchFolders([...new Set([...tree.unfolded(), ...openFileFolders()])]);
+      await core.watchFolders(shownFolders());
     } catch (error) {
       if (!watchFailed) showError(error);
       watchFailed = true;
@@ -166,6 +171,9 @@ function watch(): Promise<void> {
 }
 
 const openFileFolders = () => (file ? parentFolders(file.path) : []);
+const shownFolders = () => [
+  ...new Set([...tree.unfolded(), ...openFileFolders(), ...(file ? images.folders() : [])]),
+];
 
 const changedFolders = new Set<string>();
 /** Shows what changed in these folders. */
@@ -177,6 +185,8 @@ function lookAt(folders: string[]) {
     const paths = [...changedFolders];
     changedFolders.clear();
     await watch();
+    // Not awaited: reading a big image must not hold up saving.
+    if (file) images.check(paths).catch(showError);
     await tree.refresh(paths);
     if (openFileFolders().some((path) => paths.includes(path))) await checkFile();
   });
@@ -195,7 +205,7 @@ async function readAgain(path: string, hadText: boolean): Promise<TextFile | nul
   };
   const first = await read().catch(() => null);
   if (first?.text || !hadText) return first ?? read();
-  await new Promise((resolve) => setTimeout(resolve, REWRITE_TIME));
+  await waitForRewrite();
   return read();
 }
 
@@ -505,7 +515,7 @@ window.addEventListener("contextmenu", (event) => {
 
 core.onFoldersChanged(lookAt).catch(showError);
 // Not every change is reported, e.g. on network drives.
-window.addEventListener("focus", () => lookAt([...tree.unfolded(), ...openFileFolders()]));
+window.addEventListener("focus", () => lookAt(shownFolders()));
 
 onClose(async () => {
   // Already asking, e.g. on a second click on the close button.

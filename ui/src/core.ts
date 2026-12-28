@@ -10,6 +10,8 @@ export interface Core {
   readFile(path: string): Promise<TextFile>;
   /** The bytes of an image file: PNG, JPEG, GIF, WebP or SVG, up to 20 MB. */
   readImage(path: string): Promise<ArrayBuffer>;
+  /** Another one whenever the image was changed or replaced. Doesn't read the image. */
+  imageVersion(path: string): Promise<string>;
   /**
    * Returns the new version. Fails with `changed_on_disk` if `file.version` is
    * outdated. Without a version, creates the file and fails if there is one.

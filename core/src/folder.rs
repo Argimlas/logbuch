@@ -1,11 +1,12 @@
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     io::{ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
 };
 
 use cap_std::{
     ambient_authority,
-    fs::{Dir, DirEntry, OpenOptions},
+    fs::{Dir, DirEntry, Metadata, OpenOptions},
 };
 use cap_tempfile::TempFile;
 use serde::Serialize;
@@ -93,6 +94,23 @@ impl Folder {
     /// Reads an image as it is on disk. Which kind it is only shows in the
     /// extension, the content is not checked.
     pub fn read_image(&self, path: &str) -> Result<Vec<u8>> {
+        if self.image_metadata(path)?.len() > MAX_IMAGE_BYTES {
+            return Err(Error::TooLarge);
+        }
+        self.read_bytes(path, OpenOptions::new().read(true))
+    }
+
+    /// Another one whenever the image was changed or replaced. Made from its
+    /// size and the time of its last change, so asking often costs little.
+    pub fn image_version(&self, path: &str) -> Result<String> {
+        let metadata = self.image_metadata(path)?;
+        let mut hasher = DefaultHasher::new();
+        metadata.len().hash(&mut hasher);
+        metadata.modified()?.into_std().hash(&mut hasher);
+        Ok(format!("{:016x}", hasher.finish()))
+    }
+
+    fn image_metadata(&self, path: &str) -> Result<Metadata> {
         let is_image = Path::new(path)
             .extension()
             .and_then(|extension| extension.to_str())
@@ -102,10 +120,11 @@ impl Folder {
         if !is_image {
             return Err(Error::UnsupportedImage);
         }
-        if self.dir.metadata(path)?.len() > MAX_IMAGE_BYTES {
-            return Err(Error::TooLarge);
+        let metadata = self.dir.metadata(path)?;
+        if !metadata.is_file() {
+            return Err(Error::NotAFile);
         }
-        self.read_bytes(path, OpenOptions::new().read(true))
+        Ok(metadata)
     }
 
     /// Replaces the content of a file and returns its new version. Fails with

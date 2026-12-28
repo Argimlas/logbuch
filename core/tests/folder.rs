@@ -124,11 +124,37 @@ fn images_are_read_as_they_are() {
 }
 
 #[test]
+fn a_changed_image_has_another_version() {
+    let setup = setup();
+    let path = setup.root.join("a.png");
+    let version = || setup.folder.image_version("a.png").unwrap();
+    // The size stays the same, so only the time tells.
+    let write = |text, seconds| {
+        fs::write(&path, text).unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    write("old", 1000);
+    let old = version();
+    assert_eq!(version(), old);
+    write("new", 1001);
+    let new = version();
+    assert_ne!(new, old);
+    write("newer", 1001);
+    assert_ne!(version(), new);
+}
+
+#[test]
 fn only_images_are_read_as_images() {
     let setup = setup();
     fs::write(setup.root.join("a.pdf"), "").unwrap();
     fs::create_dir(setup.root.join("folder.png")).unwrap();
-    let error = |path| setup.folder.read_image(path).unwrap_err();
+    let error = |path| {
+        let error = setup.folder.read_image(path).unwrap_err();
+        assert_eq!(setup.folder.image_version(path), Err(error.clone()));
+        error
+    };
     for path in ["note.md", "a.pdf", "png", ".png", ""] {
         assert_eq!(error(path), Error::UnsupportedImage, "{path}");
     }
@@ -164,6 +190,11 @@ fn images_outside_the_folder_are_refused() {
     ] {
         assert_eq!(
             setup.folder.read_image(path),
+            Err(Error::NoAccess),
+            "{path}"
+        );
+        assert_eq!(
+            setup.folder.image_version(path),
             Err(Error::NoAccess),
             "{path}"
         );
