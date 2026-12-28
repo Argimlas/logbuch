@@ -7,6 +7,10 @@
   --accent-soft: #dbe7f2;
   --error: #fdecea;
   --notice: #fff4d6;
+  --mine: #dcebf9;
+  --mine-strong: #a9cdf0;
+  --theirs: #fbe6d0;
+  --theirs-strong: #f3bf86;
 }
 
 * {
@@ -122,7 +126,8 @@ header {
 }
 
 #message,
-#disk {
+#disk,
+#compare-bar {
   margin: 0;
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--line);
@@ -132,7 +137,8 @@ header {
   background: var(--error);
 }
 
-#disk {
+#disk,
+#compare-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -141,7 +147,8 @@ header {
 }
 
 /* Beside the button if there is room, else above it. */
-#disk-text {
+#disk-text,
+#compare-text {
   flex: 1 1 18rem;
   max-width: max-content;
 }
@@ -234,7 +241,72 @@ header {
 
 main {
   grid-area: main;
+  position: relative;
   min-width: 0;
+}
+
+.comparing :is(#open-folder, #view-controls, #sidebar) {
+  opacity: 0.5;
+}
+
+/* Covers the panes instead of replacing them, so they keep their scroll position. */
+#compare {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+}
+
+#compare .cm-changedLine {
+  background: var(--mine);
+}
+
+#compare .cm-changedText {
+  background: var(--mine-strong);
+}
+
+#compare .cm-deletedChunk {
+  padding-left: 0;
+  background: var(--theirs);
+}
+
+#compare .cm-deletedLine {
+  padding: 0 2px 0 6px;
+}
+
+#compare .cm-deletedText {
+  background: var(--theirs-strong);
+}
+
+.place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin-top: 0.5rem;
+  padding: 0.375rem 0;
+  border-top: 1px solid var(--line);
+  font: 0.9375rem system-ui, sans-serif;
+}
+
+button.mine:enabled {
+  background: var(--mine);
+}
+
+button.theirs:enabled {
+  background: var(--theirs);
+}
+
+button.mine:hover:enabled {
+  background: var(--mine-strong);
+}
+
+button.theirs:hover:enabled {
+  background: var(--theirs-strong);
+}
+
+button:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 
 #hint {
@@ -305,6 +377,10 @@ dialog p {
     max-height: 35dvh;
     border-right: none;
     border-bottom: 1px solid var(--line);
+  }
+
+  .comparing #sidebar {
+    display: none;
   }
 
   /* Split stacks source above preview. */

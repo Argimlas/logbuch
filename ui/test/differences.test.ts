@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { Chunk } from "@codemirror/merge";
 import { ChangeSet, Text } from "@codemirror/state";
-import { differences } from "../src/differences";
+import { differences, lineDifferences } from "../src/differences";
 
 function apply(from: string, to: string) {
   const changes = ChangeSet.of(differences(from, to), from.length);
@@ -34,4 +35,36 @@ test("big texts that have nothing in common don't take long", () => {
   const start = performance.now();
   expect(apply(from, to).text).toBe(to);
   expect(performance.now() - start).toBeLessThan(2000);
+});
+
+/** Whether the lines between the chunks are the same, and no chunk is empty. */
+function isComplete(a: string, b: string) {
+  const [textA, textB] = [a, b].map((text) => Text.of(text.split("\n")));
+  let [endA, endB] = [0, 0];
+  for (const { fromA, toA, fromB, toB } of Chunk.build(textA, textB, { override: lineDifferences })) {
+    if (`${a}\n`.slice(endA, fromA) != `${b}\n`.slice(endB, fromB)) return false;
+    if (fromA == toA && fromB == toB) return false;
+    [endA, endB] = [toA, toB];
+  }
+  return `${a}\n`.slice(endA) == `${b}\n`.slice(endB);
+}
+
+test("the merge view misses no difference next to blank lines", () => {
+  const texts = [""];
+  for (let i = 0; i < 6; i++) for (const text of texts.slice(-(2 ** i))) texts.push(`${text}\n`, `${text}\na`);
+  for (const a of texts) for (const b of texts) if (!isComplete(a, b)) throw new Error(JSON.stringify([a, b]));
+});
+
+test("the merge view misses no difference in random texts", () => {
+  let seed = 7;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  const line = () => ["", "", "a", "ab", "the cat", "- item", "# T", "the cat sat"][random(8)];
+  const lines = (max: number) => Array.from({ length: random(max) }, line);
+  for (let i = 0; i < 10_000; i++) {
+    const a = lines(25);
+    const b = a.slice();
+    for (let j = random(6); j >= 0; j--) b.splice(random(b.length + 1), random(4), ...lines(4));
+    const [from, to] = [a.join("\n"), b.join("\n")];
+    if (!isComplete(from, to)) throw new Error(JSON.stringify([from, to]));
+  }
 });

@@ -45,10 +45,27 @@ export const strings = {
     cancel: "Cancel",
   },
   disk: {
-    changed:
-      "Another program changed this file too, so your text is not saved. If you load the other version, Ctrl+Z brings yours back.",
-    loadOther: "Load other version",
+    changed: "Another program changed this file too, so your text is not saved.",
+    compare: "Compare",
     missing: "This file was deleted or renamed. Your text is still here, Ctrl+S creates the file again.",
+  },
+  compare: {
+    label: "Comparison",
+    versions: { mine: "Mine", theirs: "Theirs", allMine: "All mine", allTheirs: "All theirs" },
+    both: "Both",
+    cancel: "Cancel",
+    save: "Save",
+    left: (path: string, places: number) =>
+      `${path}: ${places == 0 ? "nothing left to decide" : places == 1 ? "1 place left" : `${places} places left`}`,
+    again: "Something changed on disk, so the comparison starts over.",
+    ended: "The file changed again, so there is nothing left to compare. Your text is still here.",
+    author: {
+      mine: "Only changed by you.",
+      theirs: "Only changed by the other program.",
+      both: "Changed on both sides.",
+    },
+    empty: (side: string) => `${side}: no text here.`,
+    unchanged: "$ unchanged lines",
   },
   errors: {
     not_found: "The file or folder was not found.",
