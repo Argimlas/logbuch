@@ -9,6 +9,7 @@
     "allow-read-file",
     "allow-read-image",
     "allow-write-file",
+    "allow-delete-file",
     "allow-watch-folders",
     "allow-open-url",
     "core:event:allow-listen",

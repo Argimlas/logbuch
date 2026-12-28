@@ -1,23 +1,17 @@
-import { strings } from "./strings";
-
-export type Answer = "save" | "discard" | "cancel";
-
-const answers: Answer[] = ["save", "discard", "cancel"];
-
-/** Asks what to do with unsaved changes. Escape cancels. */
-export function askUnsaved(path: string): Promise<Answer> {
+/** Asks a question with a button for each answer, and focuses the first. Null on Escape. */
+export function ask<Answer extends string>(question: string, answers: Record<Answer, string>): Promise<Answer | null> {
   const dialog = document.createElement("dialog");
   const text = document.createElement("p");
   text.id = "question";
-  text.textContent = strings.question.text(path);
+  text.textContent = question;
   dialog.setAttribute("aria-labelledby", text.id);
 
   const buttons = document.createElement("div");
   buttons.className = "buttons";
-  for (const answer of answers) {
+  for (const [answer, label] of Object.entries<string>(answers)) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = strings.question[answer];
+    button.textContent = label;
     button.addEventListener("click", () => dialog.close(answer));
     buttons.append(button);
   }
@@ -28,7 +22,7 @@ export function askUnsaved(path: string): Promise<Answer> {
   return new Promise((resolve) => {
     dialog.addEventListener("close", () => {
       dialog.remove();
-      resolve((dialog.returnValue || "cancel") as Answer);
+      resolve((dialog.returnValue || null) as Answer | null);
     });
   });
 }

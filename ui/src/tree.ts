@@ -1,5 +1,5 @@
 import type { Entry } from "./core";
-import { isConflictCopy, isMarkdown } from "./paths";
+import { conflictOriginal, isMarkdown } from "./paths";
 import { strings } from "./strings";
 
 interface Options {
@@ -87,7 +87,7 @@ export function createTree(parent: HTMLElement, { list, open, onFold, onError }:
     button.append(name);
     button.disabled = entry.kind != "file" || !isMarkdown(entry.name);
     button.title = button.disabled ? strings.notOpenable : entry.name;
-    if (isConflictCopy(entry.name)) {
+    if (conflictOriginal(entry.name)) {
       const tag = document.createElement("span");
       tag.className = "tag";
       tag.textContent = strings.conflictTag;

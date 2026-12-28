@@ -91,6 +91,11 @@ fn write_file(
 }
 
 #[tauri::command(async)]
+fn delete_file(open: State<OpenFolder>, path: &str, version: &str) -> Result<()> {
+    open.with(|folder| folder.delete(path, version))
+}
+
+#[tauri::command(async)]
 fn watch_folders(open: State<OpenFolder>, folders: Vec<String>) -> Result<()> {
     match open.lock().as_mut() {
         Some(Open { folder, watcher }) => watcher
@@ -132,6 +137,7 @@ fn main() {
             read_file,
             read_image,
             write_file,
+            delete_file,
             watch_folders,
             open_url
         ])

@@ -150,6 +150,18 @@ impl Folder {
         Ok(version(&bytes))
     }
 
+    /// Deletes a file for good. Fails with [`Error::ChangedOnDisk`] unless it
+    /// still has the version it had when it was read. Of a link only the link
+    /// is deleted.
+    pub fn delete(&self, path: &str, expected_version: &str) -> Result<()> {
+        // Write access for the same reason as in `write`.
+        let on_disk = self.read_bytes(path, OpenOptions::new().read(true).write(true))?;
+        if version(&on_disk) != expected_version {
+            return Err(Error::ChangedOnDisk);
+        }
+        Ok(self.dir.remove_file(path)?)
+    }
+
     /// Creates a file, and its folder if that is gone too.
     fn create(&self, path: &str, bytes: &[u8]) -> Result<String> {
         if let Some(parent) = Path::new(path).parent()

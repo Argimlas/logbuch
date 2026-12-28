@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isConflictCopy, parentFolders, resolveLink } from "../src/paths";
+import { conflictOriginal, parentFolders, resolveLink } from "../src/paths";
 
 test("links are relative to the file they are in", () => {
   const cases = [
@@ -37,16 +37,26 @@ test("everything but Markdown files is ignored", () => {
 });
 
 test("conflict copies are recognised by their name", () => {
+  const cases = [
+    ["note.sync-conflict-20260131-120000-ABCDEFG.md", "note.md"],
+    ["note.sync-conflict-20260131-120000.md", "note.md"],
+    ["a.b/two.dots.sync-conflict-20260131-120000-ABCDEFG.md", "a.b/two.dots.md"],
+    ["Makefile.sync-conflict-20260131-120000-ABCDEFG", "Makefile"],
+    [
+      "note.sync-conflict-20260131-120000-ABCDEFG.sync-conflict-20260201-120000-ABCDEFG.md",
+      "note.sync-conflict-20260131-120000-ABCDEFG.md",
+    ],
+  ];
+  for (const [copy, original] of cases) expect(conflictOriginal(copy)).toBe(original);
   for (const name of [
-    "note.sync-conflict-20260131-120000-ABCDEFG.md",
-    "note.sync-conflict-20260131-120000.md",
-    "two.dots.sync-conflict-20260131-120000-ABCDEFG.md",
-    "Makefile.sync-conflict-20260131-120000-ABCDEFG",
+    "note.md",
+    "sync-conflict.md",
+    "note.sync-conflict-notes.md",
+    "note.sync-conflict-2026-01-31.md",
+    "note.sync-conflict-20260131-120000-ABCDEFG.md/note",
+    "a/.sync-conflict-20260131-120000-ABCDEFG.md",
   ]) {
-    expect(isConflictCopy(name)).toBe(true);
-  }
-  for (const name of ["note.md", "sync-conflict.md", "note.sync-conflict-notes.md", "note.sync-conflict-2026-01-31.md"]) {
-    expect(isConflictCopy(name)).toBe(false);
+    expect(conflictOriginal(name)).toBeNull();
   }
 });
 

@@ -58,6 +58,11 @@ fn assert_out_of_reach(setup: &Setup, path: &str) {
         Err(Error::NoAccess),
         "write {path}"
     );
+    assert_eq!(
+        setup.folder.delete(path, &version),
+        Err(Error::NoAccess),
+        "delete {path}"
+    );
     assert_eq!(fs::read_to_string(&setup.secret).unwrap(), "secret");
 }
 
@@ -221,6 +226,16 @@ mod unix {
     }
 
     #[test]
+    fn deleting_a_link_keeps_its_target() {
+        let setup = setup();
+        symlink("sub/inner.md", setup.root.join("link.md")).unwrap();
+        let version = setup.folder.read("link.md").unwrap().version;
+        setup.folder.delete("link.md", &version).unwrap();
+        assert!(!setup.root.join("link.md").is_symlink());
+        assert!(setup.root.join("sub/inner.md").exists());
+    }
+
+    #[test]
     fn broken_links_do_not_break_the_list() {
         let setup = setup();
         symlink("missing.md", setup.root.join("broken.md")).unwrap();
@@ -251,6 +266,11 @@ mod unix {
         }
         assert_eq!(
             append(&setup.folder, "note.md", "more\n"),
+            Err(Error::NoAccess)
+        );
+        let version = setup.folder.read("note.md").unwrap().version;
+        assert_eq!(
+            setup.folder.delete("note.md", &version),
             Err(Error::NoAccess)
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), "# Note\n");
@@ -397,6 +417,23 @@ fn a_file_changed_on_disk_is_not_overwritten() {
     fs::remove_file(&path).unwrap();
     assert_eq!(save(&file.version), Err(Error::NotFound));
     assert!(!path.exists());
+}
+
+#[test]
+fn only_the_version_that_was_read_is_deleted() {
+    let setup = setup();
+    let path = setup.root.join("note.md");
+    let old = setup.folder.read("note.md").unwrap().version;
+    fs::write(&path, "# Nota\n").unwrap();
+    let delete = |version: &str| setup.folder.delete("note.md", version);
+    assert_eq!(delete(&old), Err(Error::ChangedOnDisk));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# Nota\n");
+
+    let new = setup.folder.read("note.md").unwrap().version;
+    assert_eq!(delete(&new), Ok(()));
+    assert!(!path.exists());
+    assert_eq!(delete(&new), Err(Error::NotFound));
+    assert_eq!(setup.folder.delete("sub", &new), Err(Error::NotAFile));
 }
 
 #[test]

@@ -216,7 +216,6 @@ export function createCompare(parent: HTMLElement, onChange: () => void) {
         }),
       );
       view.scrollDOM.scrollTop = 0;
-      view.focus();
     },
     close: () => view.setState(EditorState.create()),
     decideAll(choice: Choice) {

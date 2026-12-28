@@ -6,6 +6,7 @@ fn main() {
         "read_file",
         "read_image",
         "write_file",
+        "delete_file",
         "watch_folders",
         "open_url",
     ]);
