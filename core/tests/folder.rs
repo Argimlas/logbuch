@@ -95,6 +95,71 @@ fn absolute_paths_are_refused() {
     assert_eq!(setup.folder.list("/"), Err(Error::NoAccess));
 }
 
+#[test]
+fn images_are_read_as_they_are() {
+    let setup = setup();
+    let bytes = b"\x89PNG\r\n\xff";
+    for name in [
+        "a.png",
+        "sub/a.PNG",
+        "a.jpg",
+        "a.jpeg",
+        "a.gif",
+        "a.webp",
+        "a.svg",
+    ] {
+        fs::write(setup.root.join(name), bytes).unwrap();
+        assert_eq!(setup.folder.read_image(name).unwrap(), bytes, "{name}");
+    }
+}
+
+#[test]
+fn only_images_are_read_as_images() {
+    let setup = setup();
+    fs::write(setup.root.join("a.pdf"), "").unwrap();
+    fs::create_dir(setup.root.join("folder.png")).unwrap();
+    let error = |path| setup.folder.read_image(path).unwrap_err();
+    for path in ["note.md", "a.pdf", "png", ".png", ""] {
+        assert_eq!(error(path), Error::UnsupportedImage, "{path}");
+    }
+    assert_eq!(error("folder.png"), Error::NotAFile);
+    assert_eq!(error("missing.png"), Error::NotFound);
+}
+
+#[test]
+fn big_images_are_refused() {
+    let setup = setup();
+    let file = fs::File::create(setup.root.join("big.png")).unwrap();
+    file.set_len(20_000_000).unwrap();
+    assert_eq!(
+        setup.folder.read_image("big.png").unwrap().len(),
+        20_000_000
+    );
+    file.set_len(20_000_001).unwrap();
+    assert_eq!(setup.folder.read_image("big.png"), Err(Error::TooLarge));
+}
+
+#[test]
+fn images_outside_the_folder_are_refused() {
+    let setup = setup();
+    let secret = setup.secret.with_file_name("secret.png");
+    fs::write(&secret, "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&secret, setup.root.join("link.png")).unwrap();
+    for path in [
+        "../outside/secret.png",
+        secret.to_str().unwrap(),
+        #[cfg(unix)]
+        "link.png",
+    ] {
+        assert_eq!(
+            setup.folder.read_image(path),
+            Err(Error::NoAccess),
+            "{path}"
+        );
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use std::os::unix::fs::{PermissionsExt, symlink};

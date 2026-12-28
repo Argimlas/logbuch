@@ -3,7 +3,8 @@ import { type EditorState, type Range, RangeSet } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { tags } from "@lezer/highlight";
-import { fileLinkOf, hrefOf, linkOpener } from "./links";
+import { imageDOM } from "./images";
+import { hrefOf, isLink, linkOpener, linkTarget } from "./links";
 import { strings } from "./strings";
 
 const MONO = 'ui-monospace, "DejaVu Sans Mono", monospace';
@@ -49,19 +50,19 @@ class BulletWidget extends WidgetType {
 }
 
 class ImageWidget extends WidgetType {
-  constructor(readonly label: string) {
+  constructor(
+    readonly href: string,
+    readonly alt: string,
+  ) {
     super();
   }
 
   eq(other: ImageWidget) {
-    return other.label == this.label;
+    return other.href == this.href && other.alt == this.alt;
   }
 
-  toDOM() {
-    const span = document.createElement("span");
-    span.className = "cm-lp-image";
-    span.textContent = this.label;
-    return span;
+  toDOM(view: EditorView) {
+    return imageDOM(view, this.href, this.alt);
   }
 
   // A click on the image puts the cursor there, which reveals its source.
@@ -70,19 +71,23 @@ class ImageWidget extends WidgetType {
   }
 }
 
-// Images are not loaded yet. Whatever loads them later must leave out remote
-// ones: they would let an untrusted file report that it was opened.
 function imageWidget(state: EditorState, node: SyntaxNode) {
   const marks = node.getChildren("LinkMark");
   const alt = marks.length > 1 ? state.sliceDoc(marks[0].to, marks[1].from) : "";
-  return new ImageWidget(strings.image(alt, hrefOf(state, node) ?? ""));
+  return new ImageWidget(hrefOf(state, node) ?? "", alt);
 }
 
 const hide = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const quoteLine = Decoration.line({ class: "cm-lp-quote" });
-const link = Decoration.mark({ class: "cm-lp-link" });
 const codeLine = Decoration.line({ class: "cm-lp-codeblock" });
+
+function linkMark(state: EditorState, node: SyntaxNode) {
+  const target = linkTarget(state, node);
+  const attributes: Record<string, string> = target ? { "data-href": target, title: target } : {};
+  // Only an inclusive mark goes around a widget that is all of the link's text, i.e. an image.
+  return Decoration.mark({ class: "cm-lp-link", attributes, inclusive: true });
+}
 
 // Nodes whose children get no decorations of their own (see the switch in build).
 const SKIP_CHILDREN = new Set(["Table", "FencedCode", "CodeBlock", "Image", "Autolink"]);
@@ -181,19 +186,16 @@ function build(view: EditorView) {
             if (marks.length < 2 || touches(node.from, node.to)) return;
             replace(marks[0].from, marks[0].to);
             replace(marks[1].from, node.to);
-            const href = fileLinkOf(state, node);
-            const attributes: Record<string, string> = href ? { "data-href": href } : {};
-            decos.push(Decoration.mark({ class: "cm-lp-link", attributes }).range(marks[0].to, marks[1].from));
+            decos.push(linkMark(state, node).range(marks[0].to, marks[1].from));
             return;
           }
           case "Autolink":
           case "URL": {
-            // Bare URLs inside a Link or Image are its target, handled above.
-            if (node.name == "URL" && ["Link", "Image", "Autolink"].includes(node.parent?.name ?? "")) return;
+            if (!isLink(node)) return;
             if (touches(node.from, node.to)) return false;
             for (const mark of node.getChildren("LinkMark")) replace(mark.from, mark.to);
             const url = node.name == "URL" ? node : node.getChild("URL");
-            if (url) decos.push(link.range(url.from, url.to));
+            if (url) decos.push(linkMark(state, node).range(url.from, url.to));
             return false;
           }
           default: {
@@ -280,7 +282,8 @@ const previewTheme = EditorView.theme({
   ".cm-lp-bullet": { display: "inline-block", width: "1ch", color: "#555" },
   ".cm-lp-quote": { borderLeft: "3px solid #ccc", paddingLeft: "0.75em" },
   ".cm-lp-codeblock": { fontFamily: MONO, fontSize: "0.9em", background: "#0000000d" },
-  ".cm-lp-image": { color: "#666", fontStyle: "italic", border: "1px dashed #aaa", padding: "0 0.3em" },
+  ".cm-lp-image": { maxWidth: "100%", maxHeight: "80vh", verticalAlign: "middle" },
+  ".cm-lp-image-missing": { color: "#666", fontStyle: "italic", border: "1px dashed #aaa", padding: "0 0.3em" },
 });
 
 export const livePreview = [livePreviewPlugin, atomicMarks, syntaxHighlighting(previewHighlight), previewTheme];

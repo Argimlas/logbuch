@@ -1,9 +1,10 @@
 import type { Text } from "@codemirror/state";
 import type { CoreError, TextFile } from "./core";
-import { resolveLink } from "./paths";
+import { createImages } from "./images";
+import { resolveLink, webUrl } from "./paths";
 import { askUnsaved } from "./question";
 import { strings } from "./strings";
-import { core, onClose } from "./tauri";
+import { core, onClose, openUrl } from "./tauri";
 import { createTree } from "./tree";
 import { createViews, type Mode } from "./views";
 import "./style.css";
@@ -33,11 +34,13 @@ const panes = element("panes");
 let folder: string | null = null;
 let file: OpenFile | null = null;
 
+const images = createImages(core.readImage);
 const views = createViews({
   source: element("source"),
   preview: element("preview"),
   onChange: showUnsaved,
   openLink: (href) => enqueue(() => openLink(href)),
+  loadImage: images.load,
   scrollLocked: () => lockScrollBox.checked,
 });
 const tree = createTree(element("tree"), {
@@ -83,12 +86,15 @@ const openFile = (path: string) =>
   withoutInput(async () => {
     if (!(await settleChanges())) return;
     const { text, ...rest } = await core.readFile(path);
+    images.open(path);
     views.load(text);
     file = { path, ...rest, saved: views.text() };
     showState();
   });
 
 async function openLink(href: string) {
+  const url = webUrl(href);
+  if (url) return openUrl(url);
   const path = file && resolveLink(file.path, href);
   if (path && path != file?.path) await openFile(path);
 }

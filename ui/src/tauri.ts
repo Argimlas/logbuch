@@ -17,8 +17,12 @@ export const core: Core = {
   openFolder: () => call("open_folder"),
   listFolder: (path) => call("list_folder", { path }),
   readFile: (path) => call("read_file", { path }),
+  readImage: (path) => call("read_image", { path }),
   writeFile: (path, file) => call("write_file", { path, ...file }),
 };
+
+/** Opens a web or mail link in the program the system has for it. */
+export const openUrl = (url: string) => call<void>("open_url", { url });
 
 /** The window only closes if `mayClose` returns true. */
 export function onClose(mayClose: () => Promise<boolean>) {

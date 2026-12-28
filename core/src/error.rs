@@ -13,6 +13,8 @@ pub enum Error {
     NoAccess,
     NotAFile,
     NotUtf8,
+    UnsupportedImage,
+    TooLarge,
     ChangedOnDisk,
     Other(String),
 }
@@ -24,6 +26,8 @@ impl fmt::Display for Error {
             Error::NoAccess => f.write_str("no access"),
             Error::NotAFile => f.write_str("not a file"),
             Error::NotUtf8 => f.write_str("not UTF-8 text"),
+            Error::UnsupportedImage => f.write_str("unsupported image format"),
+            Error::TooLarge => f.write_str("too large"),
             Error::ChangedOnDisk => f.write_str("changed on disk"),
             Error::Other(detail) => f.write_str(detail),
         }
