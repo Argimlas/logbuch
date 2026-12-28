@@ -1,15 +1,15 @@
 import { cursorLineEnd, cursorLineStart, selectLineEnd, selectLineStart } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
-import { EditorState, Prec, Range, StateField } from "@codemirror/state";
+import { type EditorState, Prec, type Range, StateField } from "@codemirror/state";
 import {
-  Command,
+  type Command,
   Decoration,
-  DecorationSet,
+  type DecorationSet,
   EditorView,
   keymap,
   ViewPlugin,
-  ViewUpdate,
+  type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
 

@@ -5,7 +5,8 @@
   "workspaces": ["ui"],
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "test": "bun run --cwd ui test"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"

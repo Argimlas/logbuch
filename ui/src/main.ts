@@ -1,10 +1,11 @@
 import type { Text } from "@codemirror/state";
 import type { CoreError, TextFile } from "./core";
-import { createEditor } from "./editor";
+import { resolveLink } from "./paths";
 import { askUnsaved } from "./question";
 import { strings } from "./strings";
 import { core, onClose } from "./tauri";
 import { createTree } from "./tree";
+import { createViews, type Mode } from "./views";
 import "./style.css";
 
 interface OpenFile extends Omit<TextFile, "text"> {
@@ -22,19 +23,30 @@ const message = element("message");
 const sidebar = element("sidebar");
 const folderName = element("folder-name");
 const hint = element("hint");
-const editorPane = element("editor");
+const viewControls = element("view-controls");
+const modes = element("modes");
+const modeButtons = [...modes.querySelectorAll<HTMLButtonElement>("button")];
+const lockScroll = element("lock-scroll");
+const lockScrollBox = lockScroll.querySelector("input")!;
+const panes = element("panes");
 
 let folder: string | null = null;
 let file: OpenFile | null = null;
 
-const { view, load } = createEditor(editorPane, showUnsaved);
+const views = createViews({
+  source: element("source"),
+  preview: element("preview"),
+  onChange: showUnsaved,
+  openLink: (href) => enqueue(() => openLink(href)),
+  scrollLocked: () => lockScrollBox.checked,
+});
 const tree = createTree(element("tree"), {
   list: core.listFolder,
   open: (path) => enqueue(() => openFile(path)),
   onError: showError,
 });
 
-const hasChanges = () => file != null && !view.state.doc.eq(file.saved);
+const hasChanges = () => file != null && !views.text().eq(file.saved);
 
 // Everything that touches the open file runs one after the other. Otherwise a
 // save could land in the middle of switching files.
@@ -52,7 +64,7 @@ async function withoutInput<T>(task: () => Promise<T>): Promise<T> {
     return await task();
   } finally {
     app.inert = false;
-    if (file) view.focus();
+    if (file) views.focus();
   }
 }
 
@@ -71,15 +83,20 @@ const openFile = (path: string) =>
   withoutInput(async () => {
     if (!(await settleChanges())) return;
     const { text, ...rest } = await core.readFile(path);
-    load(text);
-    file = { path, ...rest, saved: view.state.doc };
+    views.load(text);
+    file = { path, ...rest, saved: views.text() };
     showState();
   });
+
+async function openLink(href: string) {
+  const path = file && resolveLink(file.path, href);
+  if (path && path != file?.path) await openFile(path);
+}
 
 /** Returns false if the changes could not be saved. */
 async function save(): Promise<boolean> {
   if (!file || !hasChanges()) return true;
-  const doc = view.state.doc;
+  const doc = views.text();
   const { path, lineEnding, version } = file;
   try {
     file.version = await core.writeFile(path, { text: doc.toString(), lineEnding, version });
@@ -107,9 +124,17 @@ function showState() {
   fileName.textContent = file?.path ?? "";
   hint.hidden = file != null;
   hint.textContent = folder == null ? strings.noFolder : strings.noFile;
-  editorPane.hidden = file == null;
+  panes.hidden = file == null;
+  viewControls.hidden = file == null;
   tree.setCurrent(file?.path ?? null);
   showUnsaved();
+}
+
+function setMode(mode: Mode) {
+  panes.dataset.mode = mode;
+  lockScroll.hidden = mode != "split";
+  for (const button of modeButtons) button.ariaPressed = String(button.dataset.mode == mode);
+  views.setMode(mode);
 }
 
 function showUnsaved() {
@@ -127,18 +152,31 @@ function showError(error: unknown) {
 openFolderButton.textContent = strings.openFolder;
 openFolderButton.addEventListener("click", () => enqueue(openFolder));
 sidebar.ariaLabel = strings.files;
+modes.ariaLabel = strings.views;
+lockScroll.querySelector("span")!.textContent = strings.lockScroll;
+lockScrollBox.addEventListener("change", views.syncScroll);
+for (const button of modeButtons) {
+  const mode = button.dataset.mode as Mode;
+  button.textContent = strings[mode];
+  button.addEventListener("click", () => setMode(mode));
+}
 
 window.addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() == "s") {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+  const key = event.key.toLowerCase();
+  if (key == "s") {
     event.preventDefault();
     enqueue(save);
+  } else if (key == "e") {
+    event.preventDefault();
+    if (file && !app.inert) setMode(views.otherMode());
   }
 });
 
 // The webview's own menu offers "Reload", which would throw away changes. The
 // editor keeps it for copy and paste.
 window.addEventListener("contextmenu", (event) => {
-  if (!editorPane.contains(event.target as Node)) event.preventDefault();
+  if (!panes.contains(event.target as Node)) event.preventDefault();
 });
 
 onClose(async () => {
@@ -147,4 +185,5 @@ onClose(async () => {
   return (await enqueue(() => withoutInput(settleChanges))) == true;
 }).catch(showError);
 
+setMode("preview");
 showState();

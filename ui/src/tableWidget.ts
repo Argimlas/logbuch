@@ -1,4 +1,3 @@
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
 import {
   Annotation,
@@ -6,16 +5,20 @@ import {
   EditorState,
   Facet,
   Prec,
-  Range,
+  type Range,
+  RangeSet,
   StateField,
   Transaction,
-  TransactionSpec,
+  type TransactionSpec,
 } from "@codemirror/state";
-import { Decoration, DecorationSet, EditorView, keymap, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { hrefOf, openLink } from "./links";
+import { base } from "./base";
+import { fileLinkOf, linkOpener } from "./links";
 import { livePreview } from "./livePreview";
-import { Align, alignOf, minimalChange, parseCells } from "./tableAlign";
+import { strings } from "./strings";
+import { syncAnnotation } from "./sync";
+import { type Align, alignOf, minimalChange, parseCells } from "./tableAlign";
 
 // Rendered cell content: plain text, or a styled span around more content.
 type Inline = string | { cls: string; href?: string; children: Inline[] };
@@ -38,6 +41,9 @@ const cellConfig = Facet.define<CellConfig, CellConfig>({ combine: (values) => v
 
 // A change the cell editor got from the document, not from the user.
 const fromDocument = Annotation.define<boolean>();
+
+// A change the cell editor wrote into the document.
+const fromCell = Annotation.define<boolean>();
 
 // ---------------------------------------------------------------------------
 // Reading tables
@@ -82,13 +88,13 @@ function renderNode(state: EditorState, node: SyntaxNode, from: number, to: numb
       if (marks.length < 2) return [state.sliceDoc(from, to)];
       const children = renderRange(state, node, marks[0].to, marks[1].from);
       if (node.name == "Image") return [{ cls: "cm-lp-image-alt", children }];
-      return [{ cls: "cm-lp-link", href: hrefOf(state, node) ?? undefined, children }];
+      return [{ cls: "cm-lp-link", href: fileLinkOf(state, node) ?? undefined, children }];
     }
     case "Autolink":
     case "URL": {
       const url = node.name == "URL" ? node : node.getChild("URL");
       const text = url ? state.sliceDoc(url.from, url.to) : state.sliceDoc(from, to);
-      return [{ cls: "cm-lp-link", href: hrefOf(state, node) ?? undefined, children: [text] }];
+      return [{ cls: "cm-lp-link", children: [text] }];
     }
     default: {
       const children = node.firstChild ? renderRange(state, node, from, to) : [state.sliceDoc(from, to)];
@@ -137,7 +143,9 @@ function cellRange(state: EditorState, tableFrom: number, row: number, col: numb
   if (!rowNode) return null;
   const cells = parseCells(state.doc, rowNode, -1);
   if (cells[col]) return { from: cells[col][0], to: cells[col][1], rowNode, missing: 0 };
-  return { from: rowNode.to, to: rowNode.to, rowNode, missing: col + 1 - cells.length };
+  // Some lines end with "\r" in files with mixed line endings.
+  const end = rowNode.to - (state.sliceDoc(rowNode.to - 1, rowNode.to) == "\r" ? 1 : 0);
+  return { from: end, to: end, rowNode, missing: col + 1 - cells.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -216,7 +224,7 @@ class TableWidget extends WidgetType {
       const cell = target.closest<HTMLElement>("th, td");
       if (link) {
         event.preventDefault();
-        openLink(link.dataset.href!);
+        view.state.facet(linkOpener)(link.dataset.href!);
       } else if (cell) {
         event.preventDefault();
         manager.open(wrap, Number(cell.dataset.row), Number(cell.dataset.col), { x: event.clientX, y: event.clientY }, true);
@@ -236,8 +244,17 @@ class TableWidget extends WidgetType {
   }
 }
 
-function buildTables(state: EditorState): DecorationSet {
+interface Tables {
+  decorations: DecorationSet;
+  /** One range per table, from its first to its last character. */
+  ranges: DecorationSet;
+}
+
+const wholeTable = Decoration.replace({});
+
+function buildTables(state: EditorState): Tables {
   const decos: Range<Decoration>[] = [];
+  const ranges: Range<Decoration>[] = [];
   syntaxTree(state).iterate({
     enter(ref) {
       if (ref.name != "Table") return;
@@ -246,30 +263,36 @@ function buildTables(state: EditorState): DecorationSet {
         const first = state.doc.lineAt(ref.from);
         // The Table node may or may not include the trailing newline.
         const last = state.doc.lineAt(Math.max(ref.from, ref.to - 1));
-        decos.push(Decoration.replace({ widget: new TableWidget(data), block: true }).range(first.from, last.to));
+        ranges.push(wholeTable.range(first.from, last.to));
+        // A browser can't place the cursor behind a widget at the very end. So
+        // there the last row stays a line, which looks empty and takes the cursor.
+        const atEnd = last.to == state.doc.length;
+        const to = atEnd ? last.from - 1 : last.to;
+        decos.push(Decoration.replace({ widget: new TableWidget(data), block: true }).range(first.from, to));
+        if (atEnd) decos.push(wholeTable.range(last.from, last.to));
       }
       return false;
     },
   });
-  return Decoration.set(decos, true);
+  return { decorations: Decoration.set(decos, true), ranges: RangeSet.of(ranges) };
 }
 
 // Block widgets must come from a state field, not from a view plugin.
-const tableField = StateField.define<DecorationSet>({
+const tableField = StateField.define<Tables>({
   create: buildTables,
-  update(decos, tr) {
+  update(tables, tr) {
     const treeChanged = syntaxTree(tr.state) != syntaxTree(tr.startState);
-    return tr.docChanged || treeChanged ? buildTables(tr.state) : decos;
+    return tr.docChanged || treeChanged ? buildTables(tr.state) : tables;
   },
   provide: (field) => [
-    EditorView.decorations.from(field),
-    EditorView.atomicRanges.of((view) => view.state.field(field)),
+    EditorView.decorations.from(field, (tables) => tables.decorations),
+    EditorView.atomicRanges.of((view) => view.state.field(field).ranges),
   ],
 });
 
 function tableAt(state: EditorState, pos: number) {
   let found: { from: number; to: number } | null = null;
-  state.field(tableField).between(pos, pos, (from, to) => {
+  state.field(tableField).ranges.between(pos, pos, (from, to) => {
     found = { from, to };
     return false;
   });
@@ -294,7 +317,7 @@ const cellInput = EditorState.transactionFilter.of((tr) => {
   const specs: { from: number; to: number; insert: string }[] = [];
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
     const text = inserted.toString();
-    const fixed = text.replace(/\r?\n/g, " ").replace(/(?<!\\)\|/g, "\\|");
+    const fixed = text.replace(/\r\n?|\n/g, " ").replace(/(?<!\\)\|/g, "\\|");
     fixedAny ||= fixed != text;
     specs.push({ from: fromA, to: toA, insert: fixed });
   });
@@ -346,12 +369,18 @@ class CellManager {
 
   update(update: ViewUpdate) {
     const active = this.active;
-    if (!active || !update.docChanged) return;
+    if (!active) {
+      if (update.docChanged || update.selectionSet || update.focusChanged) this.openAtCursor();
+      return;
+    }
+    if (!update.docChanged) return;
     active.tableFrom = update.changes.mapPos(active.tableFrom, -1);
     const range = cellRange(update.state, active.tableFrom, active.row, active.col);
     if (!range) {
-      // Row or table is gone, e.g. deleted in the source view.
+      // Row or table is gone, e.g. through undo or a change in the source view.
+      const hadFocus = active.editor.hasFocus;
       this.close();
+      if (hadFocus) queueMicrotask(() => this.view.focus());
       return;
     }
     // A change from elsewhere (source view, undo) reaches the cell editor.
@@ -361,6 +390,27 @@ class CellManager {
 
   destroy() {
     this.close();
+  }
+
+  // The cursor got into a table without opening a cell, e.g. because a line
+  // was joined with it. It would be invisible there.
+  openAtCursor() {
+    this.view.requestMeasure({
+      key: this,
+      read: () => null,
+      write: (_, view) => {
+        const { empty, head } = view.state.selection.main;
+        const table = tableAt(view.state, head);
+        if (this.active || !view.hasFocus || !empty || !table || head == table.to) return;
+        // In front of a table there is a line to write in, unless it is the first thing in the file.
+        if (head == table.from && head > 0) return;
+        const delimiter = tableNodeAt(view.state, table.from)?.getChild("TableDelimiter");
+        if (delimiter && delimiter.from <= head && head <= delimiter.to) {
+          // Just typed it, so the table is new.
+          view.dispatch({ selection: EditorSelection.cursor(table.to) });
+        } else focusCellAt(view, head);
+      },
+    });
   }
 
   pullFromDocument() {
@@ -386,9 +436,9 @@ class CellManager {
     let range = cellRange(this.view.state, active.tableFrom, active.row, active.col);
     if (range?.missing) {
       // The row is short: add the missing cells first, the alignment fills in the rest.
-      const rowText = this.view.state.sliceDoc(range.rowNode.from, range.rowNode.to);
+      const rowText = this.view.state.sliceDoc(range.rowNode.from, range.from);
       const insert = (rowText.trimEnd().endsWith("|") ? "" : " |") + "  |".repeat(range.missing);
-      this.view.dispatch({ changes: { from: range.rowNode.to, insert }, userEvent: userEvent ?? "input" });
+      this.view.dispatch({ changes: { from: range.from, insert }, userEvent: userEvent ?? "input", annotations: fromCell.of(true) });
       range = cellRange(this.view.state, active.tableFrom, active.row, active.col);
     }
     if (!range || range.missing) return this.close();
@@ -398,6 +448,7 @@ class CellManager {
       changes: minimalChange(range.from, this.view.state.sliceDoc(range.from, range.to), doc.toString()),
       selection: EditorSelection.cursor(range.from + selection.main.head),
       userEvent: userEvent ?? "input",
+      annotations: fromCell.of(true),
     });
   }
 
@@ -425,7 +476,16 @@ class CellManager {
       parent: cell,
       state: EditorState.create({
         doc: text,
-        extensions: [Prec.highest(this.cellKeymap()), markdown({ base: markdownLanguage }), livePreview, cellInput, cellTheme],
+        extensions: [
+          Prec.highest(this.cellKeymap()),
+          base,
+          livePreview,
+          cellInput,
+          cellTheme,
+          EditorView.contentAttributes.of({ "aria-label": strings.tableCell }),
+          EditorView.cspNonce.of(this.view.state.facet(EditorView.cspNonce)),
+          linkOpener.of(this.view.state.facet(linkOpener)),
+        ],
       }),
       dispatchTransactions: (trs, editor) => {
         editor.update(trs);
@@ -434,8 +494,7 @@ class CellManager {
         if (edit) {
           this.setEditing(true);
           this.pushToDocument(edit.annotation(Transaction.userEvent));
-        }
-        else if (trs.some((tr) => tr.selection)) this.pushSelection();
+        } else if (trs.some((tr) => tr.selection)) this.pushSelection();
       },
     });
     this.active = { wrap, cell, row, col, tableFrom, editor, editing };
@@ -499,12 +558,14 @@ class CellManager {
     const active = this.active;
     if (!active) return false;
     const table = tableAt(this.view.state, active.tableFrom);
+    // Nothing to go to above it.
+    if (!after && table?.from == 0) return true;
     this.close();
     if (!table) return true;
     const { doc } = this.view.state;
     const pos = after
       ? table.to < doc.length ? doc.lineAt(table.to + 1).from : table.to
-      : table.from > 0 ? table.from - 1 : table.from;
+      : table.from - 1;
     this.view.dispatch({ selection: EditorSelection.cursor(pos), scrollIntoView: true, userEvent: "select" });
     this.view.focus();
     return true;
@@ -558,6 +619,36 @@ export function isInTable(state: EditorState, pos: number) {
   return tableAt(state, pos) != null;
 }
 
+// Markdown takes a line right below a table as one more row, and text next to
+// the outer "|" as one more cell. Text typed next to the rendered table would
+// disappear into it, so it gets a line of its own, below with a blank one between.
+const keepApart = EditorState.transactionFilter.of((tr) => {
+  if (!tr.isUserEvent("input") || tr.isUserEvent("input.type.compose")) return tr;
+  if (tr.annotation(syncAnnotation) || tr.annotation(fromCell)) return tr;
+  const { startState } = tr;
+  const breaks: { from: number; insert: string }[] = [];
+  let isRestOfDelimiter = false;
+  tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+    const text = inserted.toString();
+    if (!text) return;
+    const line = startState.doc.lineAt(fromA);
+    const table = tableAt(startState, fromA);
+    if (table?.to == fromA) {
+      const isNew = !tableNodeAt(startState, table.from)?.getChild("TableRow");
+      // The alignment has already completed the "|---|---|" that is being typed.
+      if (isNew && /^[-:|]$/.test(text)) isRestOfDelimiter = true;
+      else if (!text.startsWith("\n")) breaks.push({ from: fromB, insert: "\n\n" });
+    } else if (!line.text.trim() && line.from > 0 && tableAt(startState, line.from - 1)) {
+      const firstLine = text.split("\n")[0].trim();
+      // A leading "|" is meant to be a new row.
+      if (firstLine && !firstLine.startsWith("|")) breaks.push({ from: fromB - (fromA - line.from), insert: "\n" });
+    }
+    if (tableAt(startState, toA)?.from == toA && !text.endsWith("\n")) breaks.push({ from: toB, insert: "\n" });
+  });
+  if (isRestOfDelimiter) return [];
+  return breaks.length ? [tr, { changes: breaks, sequential: true }] : tr;
+});
+
 // Arrow keys from the line above or below a table go into its first or last row.
 function enterTable(forward: boolean) {
   return (view: EditorView) => {
@@ -567,8 +658,8 @@ function enterTable(forward: boolean) {
     // between the cursor and where it would land.
     const target = view.moveVertically(range, forward);
     const passed: { from: number; to: number }[] = [];
-    view.state.field(tableField).between(Math.min(range.head, target.head), Math.max(range.head, target.head), (from, to) => {
-      if (forward ? from > range.head : to < range.head) passed.push({ from, to });
+    view.state.field(tableField).ranges.between(Math.min(range.head, target.head), Math.max(range.head, target.head), (from, to) => {
+      if (forward ? from > range.head : to <= range.head) passed.push({ from, to });
     });
     const table = forward ? passed[0] : passed[passed.length - 1];
     const wrap = table && findWrap(view, table.from);
@@ -578,8 +669,15 @@ function enterTable(forward: boolean) {
   };
 }
 
+// By default Backspace right behind a table would delete all of it at once.
+function enterLastCell(view: EditorView) {
+  const { empty, head } = view.state.selection.main;
+  return empty && tableAt(view.state, head)?.to == head && focusCellAt(view, head);
+}
+
 const tableKeymap = Prec.high(
   keymap.of([
+    { key: "Backspace", run: enterLastCell },
     { key: "ArrowDown", run: enterTable(true) },
     { key: "ArrowUp", run: enterTable(false) },
   ]),
@@ -606,9 +704,9 @@ const tableTheme = EditorView.theme({
   ".cm-lp-strike": { textDecoration: "line-through" },
   ".cm-lp-code": { fontFamily: 'ui-monospace, "DejaVu Sans Mono", monospace', fontSize: "0.9em", background: "#0000000d" },
   ".cm-lp-image-alt": { fontStyle: "italic", color: "#666" },
-  ".cm-lp-table-wrap .cm-lp-link": { color: "#2563a8", cursor: "pointer" },
+  ".cm-lp-table-wrap .cm-lp-link": { color: "#2563a8" },
 });
 
 export function tableWidget(config: CellConfig) {
-  return [cellConfig.of(config), tableField, cellManager, tableKeymap, tableTheme];
+  return [cellConfig.of(config), tableField, keepApart, cellManager, tableKeymap, tableTheme];
 }

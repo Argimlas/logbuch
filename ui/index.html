@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Logbuch</title>
-    <!-- Gets the CSP nonce, which editor.ts passes on to CodeMirror. -->
+    <!-- Gets the CSP nonce, which views.ts passes on to CodeMirror. -->
     <style>
       :root {
         color-scheme: light;
@@ -17,6 +17,14 @@
         <button type="button" id="open-folder"></button>
         <span id="file-name"></span>
         <span id="unsaved" role="status"></span>
+        <div id="view-controls" hidden>
+          <label id="lock-scroll"><input type="checkbox" checked /><span></span></label>
+          <div id="modes" role="group">
+            <button type="button" data-mode="source"></button>
+            <button type="button" data-mode="split"></button>
+            <button type="button" data-mode="preview"></button>
+          </div>
+        </div>
       </header>
       <p id="message" role="alert" hidden></p>
       <nav id="sidebar" hidden>
@@ -25,7 +33,10 @@
       </nav>
       <main>
         <p id="hint"></p>
-        <div id="editor" hidden></div>
+        <div id="panes" hidden>
+          <div class="pane" id="source"></div>
+          <div class="pane" id="preview"></div>
+        </div>
       </main>
     </div>
     <script type="module" src="/src/main.ts"></script>

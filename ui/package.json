@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check": "tsc",
+    "test": "bun test",
     "build": "tsc && vite build"
   },
   "dependencies": {
@@ -14,6 +15,8 @@
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
