@@ -29,6 +29,7 @@ In short: "Overleaf for Markdown, offline, powered by Typst".
 | What | Decision | Why |
 |---|---|---|
 | Program name | Logbuch | German for a ship's log, the book everything on board is written down in. Other small projects use the name too, that's fine |
+| App ID | `de.argimlas.logbuch` | App data and Android updates depend on it, so it must not change after the first install |
 | Language | English everywhere (files, docs, code, comments, commits, issues) | Public open source project, so others can contribute |
 | App framework | Tauri 2 | One codebase for Linux, Windows, macOS, Android and iOS. Small apps, because Tauri uses the system's webview |
 | Core | Rust | Fast. Typst is written in Rust and can be embedded directly as a library. The same core can later also run as a server |
@@ -53,6 +54,14 @@ A **server mode** should be easy to add later. In that mode the core and the fil
 
 - **Core (Rust):** read, write and list files, notice external changes, Typst export, templates, search, later language servers (LSP) and LaTeX builds. It offers a small, clearly defined interface
 - **UI (TypeScript):** talks to the core only through that interface, never directly to Tauri or the file system
+
+The folders in the repo follow this split:
+
+| Folder | What | Rules |
+|---|---|---|
+| `core/` | Rust library: lists, reads and writes files | Doesn't know Tauri. Works on one opened folder and refuses every path that leads outside, also through `..` and links |
+| `app/` | Tauri shell | Thin: only passes calls on to the core and shows the folder dialog. The dialog runs here and not in the UI, so the UI can't open a folder nobody picked |
+| `ui/` | TypeScript + CodeMirror 6 | `src/core.ts` defines the interface to the core. `src/tauri.ts` is the only file that knows Tauri, server mode gets a second one like it |
 
 | Mode | Core runs | Connection |
 |---|---|---|
@@ -137,7 +146,6 @@ These are deliberately not planned:
 - **A sync or Markdown syntax of our own** (see Principles)
 
 ## Open questions
-- **App ID:** decide before the first install, because app data and Android updates depend on it
 - **Website:** possibly one for the program
 
 ## Risks
