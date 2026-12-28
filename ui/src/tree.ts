@@ -1,4 +1,5 @@
 import type { Entry } from "./core";
+import { isMarkdown } from "./paths";
 import { strings } from "./strings";
 
 interface Options {
@@ -6,8 +7,6 @@ interface Options {
   open: (path: string) => void;
   onError: (error: unknown) => void;
 }
-
-const isMarkdown = (name: string) => /\.(md|markdown)$/i.test(name);
 
 /** Folders are read when they are unfolded, so big ones cost nothing until then. */
 export function createTree(parent: HTMLElement, { list, open, onError }: Options) {

@@ -1,10 +1,10 @@
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import { EditorState, Range, RangeSet } from "@codemirror/state";
-import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
+import { type EditorState, type Range, RangeSet } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { tags } from "@lezer/highlight";
-import { hrefOf, openLink } from "./links";
-import { sampleImage } from "./samples";
+import { fileLinkOf, hrefOf, linkOpener } from "./links";
+import { strings } from "./strings";
 
 const MONO = 'ui-monospace, "DejaVu Sans Mono", monospace';
 const TASK = /^\[[ xX]\]$/;
@@ -23,7 +23,7 @@ class CheckboxWidget extends WidgetType {
     box.type = "checkbox";
     box.className = "cm-lp-task";
     box.checked = this.checked;
-    box.setAttribute("aria-label", "Done");
+    box.setAttribute("aria-label", strings.taskDone);
     // The file decides whether the box is checked, not the browser's own toggle.
     box.addEventListener("click", (event) => event.preventDefault());
     return box;
@@ -49,33 +49,19 @@ class BulletWidget extends WidgetType {
 }
 
 class ImageWidget extends WidgetType {
-  // `src` is set for images that may be loaded, `note` explains why not.
-  constructor(
-    readonly alt: string,
-    readonly src: string | null,
-    readonly note: string,
-  ) {
+  constructor(readonly label: string) {
     super();
   }
 
   eq(other: ImageWidget) {
-    return other.alt == this.alt && other.src == this.src && other.note == this.note;
+    return other.label == this.label;
   }
 
-  toDOM(view: EditorView) {
-    if (!this.src) {
-      const span = document.createElement("span");
-      span.className = "cm-lp-image-missing";
-      span.textContent = `${this.alt || "Image"} (${this.note})`;
-      return span;
-    }
-    const img = document.createElement("img");
-    img.className = "cm-lp-image";
-    img.src = this.src;
-    img.alt = this.alt;
-    // The line gets taller once the image is there; CodeMirror has to remeasure.
-    img.addEventListener("load", () => view.requestMeasure());
-    return img;
+  toDOM() {
+    const span = document.createElement("span");
+    span.className = "cm-lp-image";
+    span.textContent = this.label;
+    return span;
   }
 
   // A click on the image puts the cursor there, which reveals its source.
@@ -84,30 +70,18 @@ class ImageWidget extends WidgetType {
   }
 }
 
-// Only images next to the file are loaded. Remote images would let an
-// untrusted file report to a server that and when it was opened.
+// Images are not loaded yet. Whatever loads them later must leave out remote
+// ones: they would let an untrusted file report that it was opened.
 function imageWidget(state: EditorState, node: SyntaxNode) {
   const marks = node.getChildren("LinkMark");
-  const alt = marks.length > 1 ? state.doc.sliceString(marks[0].to, marks[1].from) : "";
-  const href = hrefOf(state, node);
-  if (!href) return new ImageWidget(alt, null, "no path");
-  if (/^https?:/i.test(href)) {
-    let host = href;
-    try {
-      host = new URL(href).host;
-    } catch {
-      // Keep the whole address.
-    }
-    return new ImageWidget(alt, null, `remote image from ${host} not loaded`);
-  }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return new ImageWidget(alt, null, "not loaded");
-  const src = sampleImage(href);
-  return new ImageWidget(alt, src ?? null, src ? "" : `${href} not found`);
+  const alt = marks.length > 1 ? state.sliceDoc(marks[0].to, marks[1].from) : "";
+  return new ImageWidget(strings.image(alt, hrefOf(state, node) ?? ""));
 }
 
 const hide = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const quoteLine = Decoration.line({ class: "cm-lp-quote" });
+const link = Decoration.mark({ class: "cm-lp-link" });
 const codeLine = Decoration.line({ class: "cm-lp-codeblock" });
 
 // Nodes whose children get no decorations of their own (see the switch in build).
@@ -167,7 +141,7 @@ function build(view: EditorView) {
         const node = ref.node;
 
         switch (node.name) {
-          // Tables get their own widget (block 3); hiding marks in a row would break the alignment.
+          // Tables get their own widget (tableWidget.ts); hiding marks in a row would break the alignment.
           case "Table":
             return false;
           case "FencedCode":
@@ -207,7 +181,7 @@ function build(view: EditorView) {
             if (marks.length < 2 || touches(node.from, node.to)) return;
             replace(marks[0].from, marks[0].to);
             replace(marks[1].from, node.to);
-            const href = hrefOf(state, node);
+            const href = fileLinkOf(state, node);
             const attributes: Record<string, string> = href ? { "data-href": href } : {};
             decos.push(Decoration.mark({ class: "cm-lp-link", attributes }).range(marks[0].to, marks[1].from));
             return;
@@ -218,9 +192,8 @@ function build(view: EditorView) {
             if (node.name == "URL" && ["Link", "Image", "Autolink"].includes(node.parent?.name ?? "")) return;
             if (touches(node.from, node.to)) return false;
             for (const mark of node.getChildren("LinkMark")) replace(mark.from, mark.to);
-            const href = hrefOf(state, node);
             const url = node.name == "URL" ? node : node.getChild("URL");
-            if (href && url) decos.push(Decoration.mark({ class: "cm-lp-link", attributes: { "data-href": href } }).range(url.from, url.to));
+            if (url) decos.push(link.range(url.from, url.to));
             return false;
           }
           default: {
@@ -275,7 +248,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
         const link = target.closest<HTMLElement>("[data-href]");
         if (!link) return false;
         event.preventDefault();
-        openLink(link.dataset.href!);
+        view.state.facet(linkOpener)(link.dataset.href!);
         return true;
       },
     },
@@ -301,13 +274,13 @@ const previewHighlight = HighlightStyle.define([
 
 const previewTheme = EditorView.theme({
   ".cm-content": { fontFamily: "system-ui, sans-serif", lineHeight: "1.6" },
-  ".cm-lp-link": { textDecoration: "underline", cursor: "pointer" },
+  ".cm-lp-link": { textDecoration: "underline" },
+  ".cm-lp-link[data-href]": { cursor: "pointer" },
   ".cm-lp-task": { margin: "0 0.4em 0 0", verticalAlign: "middle", cursor: "pointer" },
   ".cm-lp-bullet": { display: "inline-block", width: "1ch", color: "#555" },
   ".cm-lp-quote": { borderLeft: "3px solid #ccc", paddingLeft: "0.75em" },
   ".cm-lp-codeblock": { fontFamily: MONO, fontSize: "0.9em", background: "#0000000d" },
-  ".cm-lp-image": { display: "inline-block", maxWidth: "100%", maxHeight: "20em", verticalAlign: "bottom" },
-  ".cm-lp-image-missing": { color: "#666", fontStyle: "italic", border: "1px dashed #aaa", padding: "0 0.3em" },
+  ".cm-lp-image": { color: "#666", fontStyle: "italic", border: "1px dashed #aaa", padding: "0 0.3em" },
 });
 
 export const livePreview = [livePreviewPlugin, atomicMarks, syntaxHighlighting(previewHighlight), previewTheme];

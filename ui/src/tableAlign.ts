@@ -1,5 +1,5 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { ChangeSpec, EditorState, Text, Transaction } from "@codemirror/state";
+import { type ChangeSpec, EditorState, type Text, Transaction } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { syncAnnotation } from "./sync";
 
@@ -79,6 +79,10 @@ export function minimalChange(from: number, oldText: string, newText: string): C
 }
 
 function alignTable(doc: Text, table: SyntaxNode, cursor: number): ChangeSpec[] {
+  // In files with mixed line endings some lines keep a "\r" at their end. With
+  // the closing "|" in front of it the parser would no longer see a table.
+  if (doc.sliceString(table.from, table.to).includes("\r")) return [];
+
   const rows = table.getChildren("TableHeader").concat(table.getChildren("TableDelimiter"), table.getChildren("TableRow"));
   rows.sort((a, b) => a.from - b.from);
   const parsed = rows.map((row) => ({ row, cells: parseCells(doc, row, cursor) }));
