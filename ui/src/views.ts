@@ -6,6 +6,7 @@ import { base } from "./base";
 import { imageLoader, type LoadImage } from "./images";
 import { linkOpener, sourceLinkClick } from "./links";
 import { livePreview } from "./livePreview";
+import { references } from "./references";
 import { lockScroll } from "./scrollLock";
 import { strings } from "./strings";
 import { syncDispatch } from "./sync";
@@ -31,6 +32,7 @@ const nonce = document.querySelector("style")?.nonce;
 export function createViews({ source, preview, onChange, openLink, loadImage, scrollLocked }: Options) {
   const shared: Extension = [
     base,
+    references,
     EditorView.lineWrapping,
     tableAlign,
     linkOpener.of(openLink),

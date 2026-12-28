@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
 import { base } from "../src/base";
 import { linkAt } from "../src/links";
+import { references } from "../src/references";
 
 /** Where the link at `^` leads. */
 function target(doc: string) {
-  const state = EditorState.create({ doc: doc.replace("^", ""), extensions: base });
+  const state = EditorState.create({ doc: doc.replace("^", ""), extensions: [base, references] });
   return linkAt(state, doc.indexOf("^"));
 }
 
@@ -22,6 +23,7 @@ test("web, mail and file links have a target", () => {
     ["https://exam^ple.com/a.", "https://example.com/a"],
     ["www.exam^ple.com:8080/@me", "https://www.example.com:8080/@me"],
     ["[![lo^go](logo.png)](https://example.com)", "https://example.com/"],
+    ["[https://ot^her.org](https://example.com/a)", "https://example.com/a"],
     ["[ref]: https://exam^ple.com", "https://example.com/"],
     ["[ref]: oth^er.md", "other.md"],
   ];
@@ -39,7 +41,7 @@ test("everything else leads nowhere", () => {
     "[te^xt](//example.com)",
     "[te^xt](www.example.com)",
     "[te^xt](script.sh)",
-    "[te^xt][ref]",
+    "[te^xt]()",
     "![te^xt](https://example.com/logo.png)",
     "te^xt",
   ]) {
