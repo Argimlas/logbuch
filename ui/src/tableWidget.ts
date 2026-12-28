@@ -634,6 +634,31 @@ export function focusCellAt(view: EditorView, pos: number) {
   return view.plugin(cellManager)!.open(wrap, row, col, offset, true);
 }
 
+/**
+ * Runs `change`, which changes the document from outside. The open cell only
+ * knows its row and column, which may be another cell afterwards. So it is
+ * closed and opened again where its text went.
+ */
+export function keepCell(view: EditorView, change: () => void) {
+  const manager = view.plugin(cellManager)!;
+  const { active } = manager;
+  if (!active) return change();
+  // Not hasFocus, which is false while another window has the focus.
+  const hadFocus = document.activeElement == active.editor.contentDOM;
+  manager.pushSelection();
+  manager.close();
+  change();
+  if (!hadFocus) return;
+  // Asking for a height makes CodeMirror measure the new text and scroll back to
+  // its position now. Opening the cell before would scroll somewhere else.
+  view.elementAtHeight(0);
+  const { scrollTop } = view.scrollDOM;
+  if (focusCellAt(view, view.state.selection.main.head)) manager.setEditing(active.editing);
+  else view.focus();
+  // The cell may have been scrolled out of view.
+  view.scrollDOM.scrollTop = scrollTop;
+}
+
 export function isInTable(state: EditorState, pos: number) {
   return tableAt(state, pos) != null;
 }

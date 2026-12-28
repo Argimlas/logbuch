@@ -36,7 +36,12 @@ fn setup() -> Setup {
 /// Read, append and save, like the editor does.
 fn append(folder: &Folder, path: &str, text: &str) -> Result<String, Error> {
     let file = folder.read(path)?;
-    folder.write(path, &(file.text + text), file.line_ending, &file.version)
+    folder.write(
+        path,
+        &(file.text + text),
+        file.line_ending,
+        Some(&file.version),
+    )
 }
 
 fn assert_out_of_reach(setup: &Setup, path: &str) {
@@ -49,7 +54,7 @@ fn assert_out_of_reach(setup: &Setup, path: &str) {
     assert_eq!(
         setup
             .folder
-            .write(path, "changed", LineEnding::Lf, &version),
+            .write(path, "changed", LineEnding::Lf, Some(&version)),
         Err(Error::NoAccess),
         "write {path}"
     );
@@ -294,7 +299,12 @@ fn line_endings_survive() {
         );
         setup
             .folder
-            .write("endings.md", &file.text, file.line_ending, &file.version)
+            .write(
+                "endings.md",
+                &file.text,
+                file.line_ending,
+                Some(&file.version),
+            )
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), on_disk, "{name}");
     }
@@ -354,7 +364,7 @@ fn edits_keep_the_other_line_endings() {
         let file = setup.folder.read("mixed.md").unwrap();
         setup
             .folder
-            .write("mixed.md", text, file.line_ending, &file.version)
+            .write("mixed.md", text, file.line_ending, Some(&file.version))
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), expected, "{name}");
     }
@@ -379,7 +389,7 @@ fn a_file_changed_on_disk_is_not_overwritten() {
     let save = |version: &str| {
         setup
             .folder
-            .write("note.md", "mine", LineEnding::Lf, version)
+            .write("note.md", "mine", LineEnding::Lf, Some(version))
     };
     assert_eq!(save(&file.version), Err(Error::ChangedOnDisk));
     assert_eq!(fs::read_to_string(&path).unwrap(), "# Nota\n");
@@ -390,16 +400,65 @@ fn a_file_changed_on_disk_is_not_overwritten() {
 }
 
 #[test]
+fn a_deleted_file_can_be_created_again() {
+    let setup = setup();
+    let create = |path: &str| setup.folder.write(path, "a\nb\n", LineEnding::Crlf, None);
+    fs::remove_dir_all(setup.root.join("sub")).unwrap();
+    for path in ["new.md", "sub/inner.md", "sub/deep/new.md"] {
+        let version = create(path).unwrap();
+        let file = setup.folder.read(path).unwrap();
+        assert_eq!(file.text, "a\nb\n", "{path}");
+        assert_eq!(file.line_ending, LineEnding::Crlf, "{path}");
+        assert_eq!(file.version, version, "{path}");
+    }
+}
+
+#[test]
+fn creating_never_replaces_a_file() {
+    let setup = setup();
+    let create = |path: &str| setup.folder.write(path, "mine", LineEnding::Lf, None);
+    assert_eq!(create("note.md"), Err(Error::ChangedOnDisk));
+    assert_eq!(create("sub"), Err(Error::ChangedOnDisk));
+    assert_eq!(
+        fs::read_to_string(setup.root.join("note.md")).unwrap(),
+        "# Note\n"
+    );
+}
+
+#[test]
+fn nothing_is_created_outside_the_folder() {
+    let setup = setup();
+    let outside = setup.secret.parent().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside, setup.root.join("linked")).unwrap();
+    for path in [
+        "../outside/new.md",
+        "../outside/new/new.md",
+        outside.join("new.md").to_str().unwrap(),
+        #[cfg(unix)]
+        "linked/new.md",
+        #[cfg(unix)]
+        "linked/new/new.md",
+    ] {
+        assert!(
+            setup.folder.write(path, "", LineEnding::Lf, None).is_err(),
+            "{path}"
+        );
+    }
+    assert_eq!(fs::read_dir(outside).unwrap().count(), 1);
+}
+
+#[test]
 fn saving_twice_works_with_the_returned_version() {
     let setup = setup();
     let file = setup.folder.read("note.md").unwrap();
     let version = setup
         .folder
-        .write("note.md", "one", LineEnding::Lf, &file.version)
+        .write("note.md", "one", LineEnding::Lf, Some(&file.version))
         .unwrap();
     setup
         .folder
-        .write("note.md", "two", LineEnding::Lf, &version)
+        .write("note.md", "two", LineEnding::Lf, Some(&version))
         .unwrap();
     assert_eq!(setup.folder.read("note.md").unwrap().text, "two");
 }

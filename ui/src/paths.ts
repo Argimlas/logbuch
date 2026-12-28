@@ -4,6 +4,18 @@ const WEB_SCHEMES = ["http:", "https:", "mailto:"];
 export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
 /**
+ * Whether a file sync put this file aside, because both sides had changed it:
+ * "note.sync-conflict-20260131-120000-ABCDEFG.md", as Syncthing names them.
+ */
+export const isConflictCopy = (name: string) => /\.sync-conflict-\d{8}-\d{6}(-\w+)?(\.|$)/.test(name);
+
+/** The folders a path is in, from the open folder ("") down. */
+export function parentFolders(path: string): string[] {
+  const parts = path.split("/").slice(0, -1);
+  return ["", ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))];
+}
+
+/**
  * The path that `href` in the file `from` leads to, or null if it isn't a path.
  * Paths out of the folder are left to the core to refuse.
  */

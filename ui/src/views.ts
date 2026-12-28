@@ -1,8 +1,9 @@
-import { defaultKeymap, history, historyKeymap, redo, undo } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, isolateHistory, redo, undo } from "@codemirror/commands";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { base } from "./base";
+import { differences } from "./differences";
 import { imageLoader, type LoadImage } from "./images";
 import { linkOpener, sourceLinkClick } from "./links";
 import { livePreview } from "./livePreview";
@@ -12,7 +13,7 @@ import { strings } from "./strings";
 import { syncDispatch } from "./sync";
 import { tableAlign } from "./tableAlign";
 import { tableScroll } from "./tableScroll";
-import { focusCellAt, isInTable, tableWidget } from "./tableWidget";
+import { focusCellAt, isInTable, keepCell, tableWidget } from "./tableWidget";
 
 export type Mode = "source" | "split" | "preview";
 
@@ -110,6 +111,18 @@ export function createViews({ source, preview, onChange, openLink, loadImage, sc
       sourceView.setState(EditorState.create({ doc: text, extensions: sourceExtensions }));
       previewView.setState(EditorState.create({ doc: sourceView.state.doc, extensions: previewExtensions }));
       for (const view of [sourceView, previewView]) view.scrollDOM.scrollTop = 0;
+    },
+
+    /** Changes the text to this one. Cursors and scroll positions stay, and it can be undone. */
+    update(text: string) {
+      const changes = sourceView.state.changes(differences(sourceView.state.doc.toString(), text));
+      // CodeMirror keeps the position itself, but not when the text gets so
+      // much shorter that the browser has to scroll.
+      const positions = [sourceView, previewView].map((view) => ({ view, effect: view.scrollSnapshot().map(changes) }));
+      keepCell(previewView, () => {
+        sourceView.dispatch({ changes, annotations: isolateHistory.of("full") });
+        for (const { view, effect } of positions) if (effect) view.dispatch({ effects: effect });
+      });
     },
 
     focus,

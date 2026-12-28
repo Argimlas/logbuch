@@ -1,6 +1,7 @@
 // The only file that knows Tauri. Server mode would get a second one like it.
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Core, CoreError } from "./core";
 
@@ -19,6 +20,8 @@ export const core: Core = {
   readFile: (path) => call("read_file", { path }),
   readImage: (path) => call("read_image", { path }),
   writeFile: (path, file) => call("write_file", { path, ...file }),
+  watchFolders: (folders) => call("watch_folders", { folders }),
+  onFoldersChanged: (changed) => listen<string[]>("folders-changed", ({ payload }) => changed(payload)),
 };
 
 /** Opens a web or mail link in the program the system has for it. */

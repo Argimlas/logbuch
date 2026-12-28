@@ -10,8 +10,21 @@ export interface Core {
   readFile(path: string): Promise<TextFile>;
   /** The bytes of an image file: PNG, JPEG, GIF, WebP or SVG, up to 20 MB. */
   readImage(path: string): Promise<ArrayBuffer>;
-  /** Returns the new version. Fails with `changed_on_disk` if `file.version` is outdated. */
-  writeFile(path: string, file: TextFile): Promise<string>;
+  /**
+   * Returns the new version. Fails with `changed_on_disk` if `file.version` is
+   * outdated. Without a version, creates the file and fails if there is one.
+   */
+  writeFile(path: string, file: Omit<TextFile, "version"> & { version: string | null }): Promise<string>;
+  /**
+   * Watches these folders and no others, each without its subfolders. To be
+   * called again after a change, because a folder that was replaced is a new one.
+   */
+  watchFolders(paths: string[]): Promise<void>;
+  /**
+   * Something was created, changed, renamed or deleted in these folders. That
+   * includes our own changes, so look at the files to know more.
+   */
+  onFoldersChanged(changed: (paths: string[]) => void): Promise<unknown>;
 }
 
 export interface Entry {
@@ -37,6 +50,7 @@ export interface CoreError {
     | "unsupported_image"
     | "too_large"
     | "changed_on_disk"
+    | "not_watched"
     | "other";
   detail?: string;
 }

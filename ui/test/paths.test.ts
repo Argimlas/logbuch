@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resolveLink } from "../src/paths";
+import { isConflictCopy, parentFolders, resolveLink } from "../src/paths";
 
 test("links are relative to the file they are in", () => {
   const cases = [
@@ -34,4 +34,23 @@ test("everything but Markdown files is ignored", () => {
   ]) {
     expect(resolveLink("note.md", href)).toBeNull();
   }
+});
+
+test("conflict copies are recognised by their name", () => {
+  for (const name of [
+    "note.sync-conflict-20260131-120000-ABCDEFG.md",
+    "note.sync-conflict-20260131-120000.md",
+    "two.dots.sync-conflict-20260131-120000-ABCDEFG.md",
+    "Makefile.sync-conflict-20260131-120000-ABCDEFG",
+  ]) {
+    expect(isConflictCopy(name)).toBe(true);
+  }
+  for (const name of ["note.md", "sync-conflict.md", "note.sync-conflict-notes.md", "note.sync-conflict-2026-01-31.md"]) {
+    expect(isConflictCopy(name)).toBe(false);
+  }
+});
+
+test("the folders a path is in", () => {
+  expect(parentFolders("note.md")).toEqual([""]);
+  expect(parentFolders("a/b/note.md")).toEqual(["", "a", "a/b"]);
 });
