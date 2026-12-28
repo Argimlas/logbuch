@@ -4,7 +4,9 @@ fn main() {
         "open_folder",
         "list_folder",
         "read_file",
+        "read_image",
         "write_file",
+        "open_url",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("failed to run the Tauri build script");

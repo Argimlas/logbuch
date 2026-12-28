@@ -3,6 +3,7 @@ import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language"
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { base } from "./base";
+import { imageLoader, type LoadImage } from "./images";
 import { linkOpener, sourceLinkClick } from "./links";
 import { livePreview } from "./livePreview";
 import { lockScroll } from "./scrollLock";
@@ -18,15 +19,16 @@ interface Options {
   source: HTMLElement;
   preview: HTMLElement;
   onChange: () => void;
-  /** A link to a Markdown file was clicked. `href` is as written in the file. */
+  /** A link to a Markdown file, a website or a mail address was clicked. */
   openLink: (href: string) => void;
+  loadImage: LoadImage;
   scrollLocked: () => boolean;
 }
 
 const nonce = document.querySelector("style")?.nonce;
 
 /** Source and preview: two editors on one document. */
-export function createViews({ source, preview, onChange, openLink, scrollLocked }: Options) {
+export function createViews({ source, preview, onChange, openLink, loadImage, scrollLocked }: Options) {
   const shared: Extension = [
     base,
     EditorView.lineWrapping,
@@ -64,6 +66,7 @@ export function createViews({ source, preview, onChange, openLink, scrollLocked 
       ...defaultKeymap,
     ]),
     shared,
+    imageLoader.of(loadImage),
     livePreview,
     tableWidget({ undo: undoSource, redo: redoSource }),
     EditorView.contentAttributes.of({ "aria-label": strings.previewEditor }),

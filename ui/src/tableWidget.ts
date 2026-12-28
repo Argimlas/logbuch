@@ -14,14 +14,15 @@ import {
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { base } from "./base";
-import { fileLinkOf, linkOpener } from "./links";
+import { imageDOM, imageLoader } from "./images";
+import { hrefOf, linkOpener, linkTarget } from "./links";
 import { livePreview } from "./livePreview";
 import { strings } from "./strings";
 import { syncAnnotation } from "./sync";
 import { type Align, alignOf, minimalChange, parseCells } from "./tableAlign";
 
-// Rendered cell content: plain text, or a styled span around more content.
-type Inline = string | { cls: string; href?: string; children: Inline[] };
+// Rendered cell content: plain text, an image, or a styled span around more content.
+type Inline = string | { image: string; alt: string } | { cls: string; href?: string; children: Inline[] };
 
 interface TableData {
   aligns: Align[];
@@ -86,15 +87,17 @@ function renderNode(state: EditorState, node: SyntaxNode, from: number, to: numb
     case "Image": {
       const marks = node.getChildren("LinkMark");
       if (marks.length < 2) return [state.sliceDoc(from, to)];
+      if (node.name == "Image") {
+        return [{ image: hrefOf(state, node) ?? "", alt: state.sliceDoc(marks[0].to, marks[1].from) }];
+      }
       const children = renderRange(state, node, marks[0].to, marks[1].from);
-      if (node.name == "Image") return [{ cls: "cm-lp-image-alt", children }];
-      return [{ cls: "cm-lp-link", href: fileLinkOf(state, node) ?? undefined, children }];
+      return [{ cls: "cm-lp-link", href: linkTarget(state, node) ?? undefined, children }];
     }
     case "Autolink":
     case "URL": {
       const url = node.name == "URL" ? node : node.getChild("URL");
       const text = url ? state.sliceDoc(url.from, url.to) : state.sliceDoc(from, to);
-      return [{ cls: "cm-lp-link", children: [text] }];
+      return [{ cls: "cm-lp-link", href: linkTarget(state, node) ?? undefined, children: [text] }];
     }
     default: {
       const children = node.firstChild ? renderRange(state, node, from, to) : [state.sliceDoc(from, to)];
@@ -151,13 +154,14 @@ function cellRange(state: EditorState, tableFrom: number, row: number, col: numb
 // ---------------------------------------------------------------------------
 // Rendering
 
-function inlineDOM(content: Inline[]): Node[] {
+function inlineDOM(view: EditorView, content: Inline[]): Node[] {
   return content.map((part) => {
     if (typeof part == "string") return document.createTextNode(part);
+    if ("image" in part) return imageDOM(view, part.image, part.alt);
     const span = document.createElement("span");
     span.className = part.cls;
-    if (part.href) span.dataset.href = part.href;
-    span.append(...inlineDOM(part.children));
+    if (part.href) span.dataset.href = span.title = part.href;
+    span.append(...inlineDOM(view, part.children));
     return span;
   });
 }
@@ -167,7 +171,9 @@ const wrapData = new WeakMap<HTMLElement, TableData>();
 
 // Update the table in place. Moving or replacing the cell that holds the
 // editor would take the focus away from it, so that cell is left alone.
-function patchTable(wrap: HTMLElement, data: TableData, activeCell: HTMLElement | null) {
+function patchTable(view: EditorView, wrap: HTMLElement, data: TableData, activeCell: HTMLElement | null) {
+  const old = wrapData.get(wrap);
+  const oldRows = old ? [old.header, ...old.rows] : [];
   wrapData.set(wrap, data);
   const table = wrap.querySelector("table")!;
   const thead = table.tHead!;
@@ -182,7 +188,9 @@ function patchTable(wrap: HTMLElement, data: TableData, activeCell: HTMLElement 
       td.dataset.row = String(r);
       td.dataset.col = String(c);
       td.style.textAlign = data.aligns[c] ?? "";
-      if (td != activeCell) td.replaceChildren(...inlineDOM(cell));
+      // Cells that stay the same are left alone too, else their images would flicker.
+      if (td == activeCell || JSON.stringify(oldRows[r]?.[c]) == JSON.stringify(cell)) return;
+      td.replaceChildren(...inlineDOM(view, cell));
     });
     while (tr.cells.length > cells.length) tr.lastElementChild!.remove();
   });
@@ -210,7 +218,7 @@ class TableWidget extends WidgetType {
     wrap.className = "cm-lp-table-wrap";
     const table = wrap.appendChild(document.createElement("table"));
     table.append(document.createElement("thead"), document.createElement("tbody"));
-    patchTable(wrap, this.data, null);
+    patchTable(view, wrap, this.data, null);
 
     // The editor ignores events inside the widget (see ignoreEvent), so clicks
     // on links and cells are handled here.
@@ -235,7 +243,7 @@ class TableWidget extends WidgetType {
 
   updateDOM(dom: HTMLElement, view: EditorView) {
     const active = view.plugin(cellManager)?.active;
-    patchTable(dom, this.data, active?.wrap == dom ? active.cell : null);
+    patchTable(view, dom, this.data, active?.wrap == dom ? active.cell : null);
     return true;
   }
 
@@ -485,6 +493,11 @@ class CellManager {
           EditorView.contentAttributes.of({ "aria-label": strings.tableCell }),
           EditorView.cspNonce.of(this.view.state.facet(EditorView.cspNonce)),
           linkOpener.of(this.view.state.facet(linkOpener)),
+          imageLoader.of(this.view.state.facet(imageLoader)),
+          // An image that has loaded in the cell makes the table taller.
+          EditorView.updateListener.of((update) => {
+            if (update.geometryChanged) this.view.requestMeasure();
+          }),
         ],
       }),
       dispatchTransactions: (trs, editor) => {
@@ -534,7 +547,7 @@ class CellManager {
     active.cell.classList.remove("cm-lp-cell-active", "cm-lp-cell-editing");
     const data = wrapData.get(active.wrap);
     const cells = data && [data.header, ...data.rows][active.row];
-    active.cell.replaceChildren(...inlineDOM(cells?.[active.col] ?? []));
+    active.cell.replaceChildren(...inlineDOM(this.view, cells?.[active.col] ?? []));
   }
 
   // Move to another cell, or out of the table when there is none.
@@ -703,7 +716,7 @@ const tableTheme = EditorView.theme({
   ".cm-lp-strong": { fontWeight: "bold" },
   ".cm-lp-strike": { textDecoration: "line-through" },
   ".cm-lp-code": { fontFamily: 'ui-monospace, "DejaVu Sans Mono", monospace', fontSize: "0.9em", background: "#0000000d" },
-  ".cm-lp-image-alt": { fontStyle: "italic", color: "#666" },
+  ".cm-lp-table-wrap .cm-lp-image": { maxWidth: "20rem", maxHeight: "12lh" },
   ".cm-lp-table-wrap .cm-lp-link": { color: "#2563a8" },
 });
 

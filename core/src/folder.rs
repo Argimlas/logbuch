@@ -15,6 +15,9 @@ use crate::{
     text::{decode, encode, version},
 };
 
+const IMAGE_EXTENSIONS: [&str; 6] = ["gif", "jpeg", "jpg", "png", "svg", "webp"];
+const MAX_IMAGE_BYTES: u64 = 20_000_000;
+
 /// An opened folder. Paths are relative to it and separated by `/`, the folder
 /// itself is `""`. `cap-std` resolves them and refuses every path that leads
 /// outside, be it absolute, through `..` or through a link.
@@ -73,6 +76,24 @@ impl Folder {
 
     pub fn read(&self, path: &str) -> Result<TextFile> {
         decode(self.read_bytes(path, OpenOptions::new().read(true))?)
+    }
+
+    /// Reads an image as it is on disk. Which kind it is only shows in the
+    /// extension, the content is not checked.
+    pub fn read_image(&self, path: &str) -> Result<Vec<u8>> {
+        let is_image = Path::new(path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                IMAGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+            });
+        if !is_image {
+            return Err(Error::UnsupportedImage);
+        }
+        if self.dir.metadata(path)?.len() > MAX_IMAGE_BYTES {
+            return Err(Error::TooLarge);
+        }
+        self.read_bytes(path, OpenOptions::new().read(true))
     }
 
     /// Replaces the content of an existing file and returns its new version.

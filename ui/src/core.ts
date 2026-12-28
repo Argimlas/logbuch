@@ -8,6 +8,8 @@ export interface Core {
   /** One level, sorted. */
   listFolder(path: string): Promise<Entry[]>;
   readFile(path: string): Promise<TextFile>;
+  /** The bytes of an image file: PNG, JPEG, GIF, WebP or SVG, up to 20 MB. */
+  readImage(path: string): Promise<ArrayBuffer>;
   /** Returns the new version. Fails with `changed_on_disk` if `file.version` is outdated. */
   writeFile(path: string, file: TextFile): Promise<string>;
 }
@@ -27,6 +29,14 @@ export interface TextFile {
 
 /** What a rejected call is rejected with. */
 export interface CoreError {
-  code: "not_found" | "no_access" | "not_a_file" | "not_utf8" | "changed_on_disk" | "other";
+  code:
+    | "not_found"
+    | "no_access"
+    | "not_a_file"
+    | "not_utf8"
+    | "unsupported_image"
+    | "too_large"
+    | "changed_on_disk"
+    | "other";
   detail?: string;
 }
